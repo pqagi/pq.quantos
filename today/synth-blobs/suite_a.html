@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Suite A — Matrix & Tree</title>
+<style>
+  body { margin: 0; font-family: monospace; font-size: 16px; }
+  #stage { position: relative; width: 400px; height: 200px; }
+  .tag-field { position: absolute; left: 24px; top: 24px; width: 120px; height: 32px; }
+  .img-dup { position: absolute; left: 24px; top: 24px; width: 120px; height: 32px; opacity: 0.5; pointer-events: none; }
+</style>
+<script src="/core.js"></script>
+</head><body>
+<div id="stage"></div>
+<div id="blobs" style="display:flex;flex-wrap:wrap;"></div>
+<script>
+// Run Suite A for given seed, encoding, and container count.
+// Input: { seed: uint32, enc: "base16"|"base32"|"base62", count: int >= 1, testAlphaLoss: bool }.
+// Output: Promise<metrics object>.
+window.runSuiteA = async function ({ seed, enc, count, testAlphaLoss = false }) {
+  const t0 = performance.now();
+  const seriesRule = { seriesId: "S1", enc, branchFactor: 4, fontUnitPx: 16 };
+  const blobs = [];
+  for (let i = 0; i < count; i++) blobs.push(SynthCore.makeBlob(seed, i, enc, seriesRule));
+  const tGen = performance.now();
+
+  const packed = SynthCore.packMatrixImage(blobs, 16384);
+  const tPack = performance.now();
+
+  // PNG round-trip via Image element (proves browser PNG encode/decode fidelity)
+  let dataUrl = "";
+  let pngDecodeOk = true;
+  let pngError = null;
+  let decodedRgba = null;
+  try {
+    dataUrl = packed.canvas.toDataURL("image/png");
+    const img = new Image();
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = () => rej(new Error("PNG image load failed"));
+      img.src = dataUrl;
+    });
+    const c2 = document.createElement("canvas");
+    c2.width = img.naturalWidth;
+    c2.height = img.naturalHeight;
+    const ctx2 = c2.getContext("2d", { willReadFrequently: true });
+    ctx2.drawImage(img, 0, 0);
+    decodedRgba = ctx2.getImageData(0, 0, c2.width, c2.height).data;
+  } catch (e) {
+    pngDecodeOk = false;
+    pngError = String(e);
+  }
+  const tPng = performance.now();
+
+  // Verify tree address round-trip on every blob (or fail fast and count mismatches)
+  let addrTotal = blobs.length;
+  let addrExact = 0;
+  let firstMismatch = null;
+  let jsFuncOk = true, jsVarOk = true, jsPropOk = true, cssOk = true, htmlOk = true, eventOk = false, overlayAligned = false;
+
+  if (pngDecodeOk && decodedRgba) {
+    for (let i = 0; i < blobs.length; i++) {
+      const b = blobs[i];
+      const entry = packed.index.get(b.address);
+      try {
+        const got = SynthCore.readFromMatrixRGBA(decodedRgba, entry, enc);
+        if (got === b.raw) {
+          addrExact++;
+        } else if (!firstMismatch) {
+          firstMismatch = { i, address: b.address, expected: b.raw.slice(0, 40), got: got.slice(0, 40) };
+        }
+      } catch (e) {
+        if (!firstMismatch) firstMismatch = { i, address: b.address, error: String(e) };
+      }
+    }
+
+    // Execute representative HTML, CSS, JS function, JS var, JS property from decoded matrix
+    const sampleHtml = SynthCore.readFromMatrixRGBA(decodedRgba, packed.index.get(blobs[0].address), enc);
+    const sampleCss = SynthCore.readFromMatrixRGBA(decodedRgba, packed.index.get(blobs[1].address), enc);
+    const sampleFn = SynthCore.readFromMatrixRGBA(decodedRgba, packed.index.get(blobs[2].address), enc);
+    const sampleVar = SynthCore.readFromMatrixRGBA(decodedRgba, packed.index.get(blobs[3].address), enc);
+    const sampleProp = count >= 5 ? SynthCore.readFromMatrixRGBA(decodedRgba, packed.index.get(blobs[4].address), enc) : '{"k":"p4","v":100}';
+
+    // HTML opening syntax + div aligned with duplicated image overlay + event-based attribute
+    const stage = document.getElementById("stage");
+    stage.innerHTML = "";
+    const tagWrap = document.createElement("div");
+    tagWrap.className = "tag-field";
+    tagWrap.innerHTML = sampleHtml;
+    const dupImg = document.createElement("img");
+    dupImg.className = "img-dup";
+    dupImg.src = dataUrl;
+    stage.appendChild(tagWrap);
+    stage.appendChild(dupImg);
+    const rTag = tagWrap.getBoundingClientRect();
+    const rImg = dupImg.getBoundingClientRect();
+    overlayAligned = Math.abs(rTag.left - rImg.left) < 0.5 && Math.abs(rTag.top - rImg.top) < 0.5 &&
+                     Math.abs(rTag.width - rImg.width) < 0.5 && Math.abs(rTag.height - rImg.height) < 0.5;
+
+    // Trigger declarative event-based attribute (onclick) on the decoded div
+    window.__evHit = 0;
+    const targetDiv = tagWrap.querySelector("div");
+    if (targetDiv) {
+      targetDiv.click();
+      eventOk = window.__evHit === 1 && targetDiv.dataset.r === "1";
+    }
+    htmlOk = !!targetDiv && targetDiv.dataset.b === "0";
+
+    // CSS rule decode & apply
+    const styleEl = document.createElement("style");
+    styleEl.textContent = sampleCss;
+    document.head.appendChild(styleEl);
+    const cssTestDiv = document.createElement("div");
+    cssTestDiv.className = "b1";
+    document.body.appendChild(cssTestDiv);
+    const vCss = getComputedStyle(cssTestDiv).getPropertyValue("--v").trim();
+    cssOk = vCss.length > 0 && !isNaN(Number(vCss));
+    cssTestDiv.remove();
+    styleEl.remove();
+
+    // JS function, var, property decode & run
+    try {
+      const fn = (0, eval)(sampleFn);
+      jsFuncOk = typeof fn === "function" && typeof fn(42) === "number";
+    } catch { jsFuncOk = false; }
+    try {
+      const num = Number(sampleVar);
+      jsVarOk = !isNaN(num) && num > 0;
+    } catch { jsVarOk = false; }
+    try {
+      const obj = JSON.parse(sampleProp);
+      jsPropOk = typeof obj.k === "string" && typeof obj.v === "number";
+    } catch { jsPropOk = false; }
+  }
+
+  // Optional test: premultiplied alpha loss when storing 4 bytes/pixel with A < 255
+  let alphaLossBytes = null;
+  if (testAlphaLoss) {
+    const ca = document.createElement("canvas");
+    ca.width = 16; ca.height = 16;
+    const xa = ca.getContext("2d", { willReadFrequently: true });
+    const id = xa.createImageData(16, 16);
+    for (let i = 0; i < id.data.length; i += 4) {
+      id.data[i] = 123; id.data[i+1] = 200; id.data[i+2] = 77; id.data[i+3] = 64; // A=64
+    }
+    xa.putImageData(id, 0, 0);
+    const u = ca.toDataURL("image/png");
+    const im = new Image();
+    await new Promise((r) => { im.onload = r; im.src = u; });
+    const c3 = document.createElement("canvas"); c3.width = 16; c3.height = 16;
+    const x3 = c3.getContext("2d", { willReadFrequently: true });
+    x3.drawImage(im, 0, 0);
+    const out = x3.getImageData(0, 0, 16, 16).data;
+    let diff = 0;
+    for (let i = 0; i < out.length; i++) if (out[i] !== id.data[i]) diff++;
+    alphaLossBytes = diff;
+  }
+
+  // Render N DOM containers to measure real DOM layout cost
+  const blobsEl = document.getElementById("blobs");
+  blobsEl.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < count; i++) {
+    const d = document.createElement("div");
+    d.style.width = "1em";
+    d.style.height = "1em";
+    d.dataset.a = blobs[i].address;
+    frag.appendChild(d);
+  }
+  blobsEl.appendChild(frag);
+  // Force layout
+  const layoutH = blobsEl.getBoundingClientRect().height;
+  const tEnd = performance.now();
+
+  return {
+    seed, enc, count,
+    matrixW: packed.width, matrixH: packed.height, totalBytes: packed.totalBytes,
+    pngDataUrlChars: dataUrl.length,
+    pngDecodeOk, pngError, truncated: packed.truncated,
+    addrTotal, addrExact, addrOk: addrExact === addrTotal, firstMismatch,
+    htmlOk, cssOk, jsFuncOk, jsVarOk, jsPropOk, eventOk, overlayAligned,
+    alphaLossBytes,
+    layoutH,
+    msGen: +(tGen - t0).toFixed(2),
+    msPack: +(tPack - tGen).toFixed(2),
+    msPng: +(tPng - tPack).toFixed(2),
+    msTotal: +(tEnd - t0).toFixed(2),
+    heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(2) : null,
+  };
+};
+</script></body></html>

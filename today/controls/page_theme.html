@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><head>[pq.head]<meta name="viewport" content="width=device-width,initial-scale=1"><title>qOS.🕹️🌉🚗.1.0.x</title></head><body>[pq.engine]<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Theme — VIEW 1 top-down map labels</title>
+<style>
+body{font-size:0}
+/* Theme layer only: VIEW 1 overlay labels, leader lines and compass. No splat data, no renderer. */
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;pointer-events:none;
+font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+svg{position:fixed;inset:0;width:100%;height:100%}
+.lab{position:absolute;transform:translate(-50%,-50%);background:rgba(255,255,255,.94);
+border:1px solid #c9ccd1;border-radius:10px;padding:6px 12px;color:#1d2126;font-weight:800;
+letter-spacing:.3px;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.18);text-align:center;line-height:1.15}
+.dark{background:rgba(70,96,110,.88);border-color:rgba(255,255,255,.55);color:#fff}
+#north{position:absolute;transform:translate(-50%,-50%);text-align:center;color:#b8893a;font-weight:800;letter-spacing:1px}
+#north svg{position:static;display:block}
+</style></head><body>
+<svg id="lines"></svg>
+<div class="lab" id="map">MAP OVERLAY</div>
+<div class="lab" id="grid">ROAD GRID</div>
+<div class="lab" id="traj">MOVEMENT<br>TRAJECTORY</div>
+<div class="lab" id="car1">CAR POSITION</div>
+<div class="lab" id="car2">CAR POSITION</div>
+<div class="lab dark" id="persp">TOP-DOWN<br>PERSPECTIVE</div>
+<div id="north"><svg viewBox="0 0 60 60" width="60" height="60">
+<circle cx="30" cy="30" r="22" fill="none" stroke="#c9a15a" stroke-width="2"/>
+<circle cx="30" cy="30" r="26" fill="none" stroke="#c9a15a" stroke-width="1" stroke-dasharray="1 5"/>
+<polygon points="30,12 35,30 30,27 25,30" fill="#b8893a"/>
+<polygon points="30,48 35,30 30,33 25,30" fill="#e6d3a8" stroke="#b8893a" stroke-width="1"/>
+<text x="30" y="9" font-size="9" text-anchor="middle" fill="#b8893a" font-weight="700">N</text>
+</svg><div>NORTH</div></div>
+<script>
+"use strict";
+/* Places theme items in the same world coordinates and with the same fitted
+   top-down projection as the topology frame, so labels stay on their targets
+   at any screen size. World: x in [0,100], y in [-33,183]. */
+// Label anchors: [element id, world x, world y]. Leader lines: [from label id, world target x, world target y].
+const LABELS = [['map', 17, -4], ['grid', 17, 80], ['traj', 80, 47], ['car1', 80, 72], ['car2', 80, 97], ['persp', 16, 138]];
+const LEADERS = [['grid', 30, 84], ['traj', 62, 60], ['car1', 57, 78], ['car2', 57, 84]];
+const NORTH = [86, 2];
+// Projects world (x,y) to CSS pixels. Output: [px, py]. Uses the topology fit: min(w/100, h/216), centred on (50,75).
+// Camera centre used by the map. Before the car moves it is (50,75); once the controls move the
+// car, the map centres on the car. The car position arrives in the map iframe's layout size:
+// width = 1000 + carX*10, height = 1000 + (carY+33)*10. Output {x, y} world.
+function camera(){
+  const START = { x: 50 + 6 * Math.sin((80 - 75) / 48), y: 80 };
+  try {
+    const m = parent.document.getElementById('topology');
+    if (!m) return { x: 50, y: 75 };
+    const sw = m.clientWidth, sh = m.clientHeight;
+    if (sw < 1000 || sh < 1000) return { x: 50, y: 75 };
+    const cx = (sw - 1000) / 10, cy = (sh - 1000) / 10 - 33;
+    if (Math.abs(cx - START.x) < 0.15 && Math.abs(cy - START.y) < 0.15) return { x: 50, y: 75 };
+    return { x: cx, y: cy };
+  } catch (e) { return { x: 50, y: 75 }; }
+}
+let lastCam = '';
+setInterval(() => { const c = camera(), k = c.x.toFixed(2) + '/' + c.y.toFixed(2); if (k !== lastCam){ lastCam = k; place(); } }, 50);
+function project(x, y, w, h){
+  const fit = Math.min(w / 100, h / 216), c = camera();
+  return [w/2 + (x - c.x) * fit, h/2 + (y - c.y) * fit];
+}
+function place(){
+  const w = innerWidth, h = innerHeight, fit = Math.min(w / 100, h / 216);
+  const k = Math.max(.75, Math.min(1.6, fit / 3.9));   // label scale, about 1 on a 390px phone
+  for (const [id, x, y] of LABELS){
+    const e = document.getElementById(id), [px, py] = project(x, y, w, h);
+    e.style.left = px + 'px'; e.style.top = py + 'px'; e.style.fontSize = (13 * k) + 'px';
+  }
+  const n = document.getElementById('north'), [nx, ny] = project(NORTH[0], NORTH[1], w, h);
+  n.style.left = nx + 'px'; n.style.top = ny + 'px'; n.style.fontSize = (11 * k) + 'px';
+  n.querySelector('svg').setAttribute('width', 60 * k); n.querySelector('svg').setAttribute('height', 60 * k);
+  const svg = document.getElementById('lines');
+  let out = '';
+  for (const [id, tx, ty] of LEADERS){
+    const e = document.getElementById(id), r = e.getBoundingClientRect();
+    const [ex, ey] = project(tx, ty, w, h);
+    const sx = ex < r.left ? r.left : r.right, sy = (r.top + r.bottom) / 2;
+    out += '<line x1="' + sx + '" y1="' + sy + '" x2="' + ex + '" y2="' + ey + '" stroke="#b9bdc3" stroke-width="' + (1.5*k) + '"/>' +
+           '<circle cx="' + ex + '" cy="' + ey + '" r="' + (3*k) + '" fill="#fff" stroke="#9aa0a8" stroke-width="' + k + '"/>';
+  }
+  svg.innerHTML = out;
+}
+addEventListener('resize', place);
+place();
+</script></body></html>
+[pq.footer]</body></html>

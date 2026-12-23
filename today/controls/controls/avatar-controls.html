@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Controls — avatar car, LittleJS</title>
+<script src="https://quantos.one/Friends/PQ/Heart/Engines/LittleJS/littlejs.release.js"></script>
+<style>
+/* Controls layer: transparent overlay. LittleJS sets a black root background unless the inline style says otherwise. */
+html,body{margin:0;height:100%;overflow:hidden;background:transparent!important;font-size:0}
+canvas{background:transparent!important}
+</style></head>
+<body style="background:transparent">
+<script>
+"use strict";
+/* Controls frame: draws and steers the avatar car with LittleJS, pointer steering as in
+   Bridge Run (car follows mousePos). It sends the car position to the map by setting the
+   map iframe's layout width and height, and compensates that frame with a transform so the
+   map still fills the screen.
+   Channel encoding (CSS px, integers):
+     width  = BASE + round(carX * SCALE), carX world x in [0,100]
+     height = BASE + round((carY + 33) * SCALE), carY world y in [-33,183]
+   BASE = 1000, SCALE = 10 (0.1 world unit per px). */
+
+const BASE = 1000, SCALE = 10;
+const START = { x: 50 + 6 * Math.sin((80 - 75) / 48), y: 80 };   // map start position of the car
+const CI = new Image();
+CI.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3QgeD0iNiIgeT0iMiIgd2lkdGg9IjIwIiBoZWlnaHQ9IjI4IiByeD0iNSIgZmlsbD0iI2UzMjYyOSIvPjxyZWN0IHg9IjMiIHk9IjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjMiIHJ4PSIxIiBmaWxsPSIjZTMyNjI5Ii8+PHJlY3QgeD0iMjYiIHk9IjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjMiIHJ4PSIxIiBmaWxsPSIjZTMyNjI5Ii8+PHBhdGggZD0iTTggOGgxNmwtMSA0SDl6IiBmaWxsPSIjMWUyOTNiIi8+PHJlY3QgeD0iOSIgeT0iMTIiIHdpZHRoPSIxNCIgaGVpZ2h0PSI3IiByeD0iMiIgZmlsbD0iI2Y4ZmFmYyIgb3BhY2l0eT0iLjI1Ii8+PHBhdGggZD0iTTkgMTloMTRsMSA1SDh6IiBmaWxsPSIjMWUyOTNiIi8+PHJlY3QgeD0iNyIgeT0iMjciIHdpZHRoPSI1IiBoZWlnaHQ9IjIiIHJ4PSIxIiBmaWxsPSIjZmVmMDhhIi8+PHJlY3QgeD0iMjAiIHk9IjI3IiB3aWR0aD0iNSIgaGVpZ2h0PSIyIiByeD0iMSIgZmlsbD0iI2ZlZjA4YSIvPjwvc3ZnPg==';
+
+glEnable = false;                                  // 2D canvas so the clear colour can be transparent
+canvasClearColor = new Color(0, 0, 0, 0);
+
+let car;                 // car position in controls screen px (CSS px, y down)
+let target;              // pointer target in screen px
+let steered = false;     // pointer has been used
+let heading = 0;         // radians, 0 = up, clockwise positive
+let mapFrame = null, sent = '';
+
+// Visual size of the page holding the frames. Output: [w, h] CSS px.
+function viewSize(){
+  try { if (parent && parent !== window) return [parent.innerWidth, parent.innerHeight]; } catch (e) {}
+  return [innerWidth, innerHeight];
+}
+// Map projection, same as the topology: world (x,y) -> screen px. Output [px, py].
+function project(x, y){
+  const [w, h] = viewSize(), fit = Math.min(w / 100, h / 216);
+  return [w/2 + (x - 50) * fit, h/2 + (y - 75) * fit];
+}
+// Inverse projection: screen px -> world.
+function unproject(px, py){
+  const [w, h] = viewSize(), fit = Math.min(w / 100, h / 216);
+  return [(px - w/2) / fit + 50, (py - h/2) / fit + 75];
+}
+// Writes the car's world position into the map iframe width and height and keeps it visually full-screen.
+function sendToMap(wx, wy){
+  try {
+    if (!mapFrame) mapFrame = parent.document.getElementById('topology');
+    if (!mapFrame) return;
+    const sw = BASE + Math.round(Math.max(0, Math.min(100, wx)) * SCALE);
+    const sh = BASE + Math.round((Math.max(-33, Math.min(183, wy)) + 33) * SCALE);
+    const key = sw + 'x' + sh;
+    const [vw, vh] = viewSize();
+    const st = mapFrame.style;
+    if (key !== sent){
+      st.position = 'fixed'; st.left = '0px'; st.top = '0px'; st.right = 'auto'; st.bottom = 'auto';
+      st.width = sw + 'px'; st.height = sh + 'px';
+      sent = key;
+    }
+    st.transformOrigin = '0 0';
+    st.transform = 'scale(' + (vw / sw) + ',' + (vh / sh) + ')';
+    window.__signal = { sw, sh, wx, wy };
+  } catch (e) { window.__signalError = String(e); }
+}
+
+const CAM0 = { x: 50, y: 75 };   // map view centre before any steering
+let cam = { x: CAM0.x, y: CAM0.y };
+let carW = { x: START.x, y: START.y };   // car in world units
+// Screen position of world (x,y) under camera c. Output [px, py].
+function toScreen(x, y, c){
+  const [w, h] = viewSize(), fit = Math.min(w / 100, h / 216);
+  return [w/2 + (x - c.x) * fit, h/2 + (y - c.y) * fit];
+}
+// World position of screen px (px,py) under camera c. Output {x, y}.
+function toWorld(px, py, c){
+  const [w, h] = viewSize(), fit = Math.min(w / 100, h / 216);
+  return { x: (px - w/2) / fit + c.x, y: (py - h/2) / fit + c.y };
+}
+function gameInit(){
+  sendToMap(carW.x, carW.y);
+}
+function gameUpdate(){
+  // Same camera rule as the map: the view centre moves to the car.
+  const atStart = Math.abs(carW.x - START.x) < 0.15 && Math.abs(carW.y - START.y) < 0.15;
+  cam = atStart ? { x: CAM0.x, y: CAM0.y } : { x: carW.x, y: carW.y };
+  // Pointer steering as before: while the pointer is held, the car moves toward the world point under it.
+  if (mouseIsDown(0)){
+    steered = true;
+    cam = { x: carW.x, y: carW.y };
+    // The pointer is read against the fixed start view, so holding it marks a fixed map point
+    // even while the map view follows the car.
+    const t = toWorld(mousePosScreen.x, mousePosScreen.y, CAM0);
+    t.x = Math.max(2, Math.min(98, t.x)); t.y = Math.max(-31, Math.min(181, t.y));
+    const k = Math.min(1, timeDelta * 8);
+    const nx = carW.x + (t.x - carW.x) * k, ny = carW.y + (t.y - carW.y) * k;
+    const dx = nx - carW.x, dy = ny - carW.y;
+    if (Math.hypot(dx, dy) > 0.01) heading = Math.atan2(dx, -dy);
+    carW.x = nx; carW.y = ny;
+  }
+  sendToMap(carW.x, carW.y);
+  window.__car = { wx: carW.x, wy: carW.y, heading, steered };
+}
+function gameRender(){
+  const [w, h] = viewSize(), fit = Math.min(w / 100, h / 216);
+  const c = cam;
+  const p = toScreen(carW.x, carW.y, c);
+  const len = 11.5 * fit;          // sprite box side in px; sprite car length ~88% of box
+  const ctx = mainContext;
+  ctx.save();
+  ctx.translate(p[0], p[1]);
+  ctx.rotate(heading + Math.PI);  // sprite headlights are at its bottom; rotate so heading 0 faces up
+  if (CI.complete && CI.naturalWidth) ctx.drawImage(CI, -len/2, -len/2, len, len);
+  ctx.restore();
+}
+engineInit(gameInit, gameUpdate, 0, gameRender, 0, []);
+</script>
+</body></html>

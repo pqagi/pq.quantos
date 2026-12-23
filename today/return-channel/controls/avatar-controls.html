@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Controls — avatar car, LittleJS</title>
+<script src="https://quantos.one/Friends/PQ/Heart/Engines/LittleJS/littlejs.release.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent!important;font-size:0}
+canvas{background:transparent!important;touch-action:none}
+</style></head>
+<body style="background:transparent">
+<script>
+"use strict";
+const BASE = 1000, MODE_STEP = 2000, SCALE = 10;
+const START = { x: 50 + 6 * Math.sin((80 - 75) / 48), y: 80 };
+const CAM0 = { x: 50, y: 58 };
+const CI = new Image();
+CI.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+PHJlY3QgeD0iNiIgeT0iMiIgd2lkdGg9IjIwIiBoZWlnaHQ9IjI4IiByeD0iNSIgZmlsbD0iI2UzMjYyOSIvPjxyZWN0IHg9IjMiIHk9IjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjMiIHJ4PSIxIiBmaWxsPSIjZTMyNjI5Ii8+PHJlY3QgeD0iMjYiIHk9IjkiIHdpZHRoPSIzIiBoZWlnaHQ9IjMiIHJ4PSIxIiBmaWxsPSIjZTMyNjI5Ii8+PHBhdGggZD0iTTggOGgxNmwtMSA0SDl6IiBmaWxsPSIjMWUyOTNiIi8+PHJlY3QgeD0iOSIgeT0iMTIiIHdpZHRoPSIxNCIgaGVpZ2h0PSI3IiByeD0iMiIgZmlsbD0iI2Y4ZmFmYyIgb3BhY2l0eT0iLjI1Ii8+PHBhdGggZD0iTTkgMTloMTRsMSA1SDh6IiBmaWxsPSIjMWUyOTNiIi8+PHJlY3QgeD0iNyIgeT0iMjciIHdpZHRoPSI1IiBoZWlnaHQ9IjIiIHJ4PSIxIiBmaWxsPSIjZmVmMDhhIi8+PHJlY3QgeD0iMjAiIHk9IjI3IiB3aWR0aD0iNSIgaGVpZ2h0PSIyIiByeD0iMSIgZmlsbD0iI2ZlZjA4YSIvPjwvc3ZnPg==';
+
+glEnable = false;
+canvasClearColor = new Color(0, 0, 0, 0);
+
+let steered = false, heading = 0;
+let mapFrame = null, themeFrame = null, sceneFrame = null, dockEl = null;
+let sentKey = '';
+
+function getMode(){
+  try {
+    if (!dockEl && parent && parent !== window) dockEl = parent.document.getElementById('map-dock');
+    return (dockEl && dockEl.dataset.mode === 'drive') ? 1 : 0;
+  } catch (e) { return 0; }
+}
+function viewSize(){
+  try {
+    if (parent && parent !== window) {
+      if (!dockEl) dockEl = parent.document.getElementById('map-dock');
+      if (dockEl && dockEl.clientWidth > 0 && dockEl.clientHeight > 0) return [dockEl.clientWidth, dockEl.clientHeight];
+      return [parent.innerWidth, parent.innerHeight];
+    }
+  } catch (e) {}
+  return [innerWidth, innerHeight];
+}
+function pushFrameSize(fr, sw, sh, vw, vh, pos){
+  if (!fr) return;
+  const st = fr.style;
+  st.position = pos; st.left = '0px'; st.top = '0px'; st.right = 'auto'; st.bottom = 'auto';
+  if (st.width !== sw + 'px') st.width = sw + 'px';
+  if (st.height !== sh + 'px') st.height = sh + 'px';
+  st.transformOrigin = '0 0';
+  st.transform = 'scale(' + (vw / sw) + ',' + (vh / sh) + ')';
+}
+function sendToWorld(wx, wy){
+  try {
+    const mode = getMode();
+    if (!mapFrame) mapFrame = parent.document.getElementById('topology');
+    if (!themeFrame) themeFrame = parent.document.getElementById('theme');
+    if (!sceneFrame) sceneFrame = parent.document.getElementById('scene');
+    const sw = BASE + mode * MODE_STEP + Math.round(Math.max(0, Math.min(100, wx)) * SCALE);
+    const sh = BASE + Math.round((Math.max(-33, Math.min(183, wy)) + 33) * SCALE);
+    const [vw, vh] = viewSize();
+    const key = sw + 'x' + sh + '@' + vw + 'x' + vh + ':' + parent.innerWidth + 'x' + parent.innerHeight;
+    if (key !== sentKey){
+      pushFrameSize(mapFrame, sw, sh, vw, vh, 'absolute');
+      pushFrameSize(themeFrame, sw, sh, vw, vh, 'absolute');
+      pushFrameSize(sceneFrame, sw, sh, parent.innerWidth, parent.innerHeight, 'absolute');
+      sentKey = key;
+    }
+    window.__signal = { sw, sh, wx, wy, mode };
+  } catch (e) { window.__signalError = String(e); }
+}
+
+let cam = { x: CAM0.x, y: CAM0.y };
+let carW = { x: START.x, y: START.y };
+
+function toScreen(x, y, c){
+  const [w, h] = viewSize(), fit = Math.min(w / 92, h / 112);
+  return [w/2 + (x - c.x) * fit, h/2 + (y - c.y) * fit];
+}
+function toWorld(px, py, c){
+  const [w, h] = viewSize(), fit = Math.min(w / 92, h / 112);
+  return { x: (px - w/2) / fit + c.x, y: (py - h/2) / fit + c.y };
+}
+function gameInit(){ sendToWorld(carW.x, carW.y); }
+function gameUpdate(){
+  const atStart = Math.abs(carW.x - START.x) < 0.15 && Math.abs(carW.y - START.y) < 0.15;
+  cam = atStart ? { x: CAM0.x, y: CAM0.y } : { x: carW.x, y: carW.y };
+  if (mouseIsDown(0)){
+    steered = true;
+    cam = { x: carW.x, y: carW.y };
+    const t = toWorld(mousePosScreen.x, mousePosScreen.y, CAM0);
+    t.x = Math.max(2, Math.min(98, t.x)); t.y = Math.max(-31, Math.min(181, t.y));
+    const k = Math.min(1, timeDelta * 8);
+    const nx = carW.x + (t.x - carW.x) * k, ny = carW.y + (t.y - carW.y) * k;
+    const dx = nx - carW.x, dy = ny - carW.y;
+    if (Math.hypot(dx, dy) > 0.01) heading = Math.atan2(dx, -dy);
+    carW.x = nx; carW.y = ny;
+  }
+  sendToWorld(carW.x, carW.y);
+  window.__car = { wx: carW.x, wy: carW.y, heading, steered, mode: getMode() };
+}
+function gameRender(){
+  const [w, h] = viewSize(), fit = Math.min(w / 92, h / 112);
+  const p = toScreen(carW.x, carW.y, cam);
+  const len = 10.5 * fit;
+  const ctx = mainContext;
+  ctx.save();
+  ctx.translate(p[0], p[1]);
+  ctx.rotate(heading + Math.PI);
+  if (CI.complete && CI.naturalWidth) ctx.drawImage(CI, -len/2, -len/2, len, len);
+  ctx.restore();
+}
+engineInit(gameInit, gameUpdate, 0, gameRender, 0, []);
+</script>
+</body></html>

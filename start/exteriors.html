@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en" data-reality="exteriors" data-streets="2" data-rooms="2" data-qos-ext="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pq.quantos start — exteriors / sharedWith / interiors</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0a1420;font-family:system-ui,sans-serif}
+iframe{border:0}
+#stage{position:fixed;inset:0}
+.frame-slot{position:absolute;overflow:hidden;background:#111}
+.frame-slot iframe{position:absolute;left:0;top:0;width:100%;height:100%}
+#overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#shared-panel{display:none;position:fixed;left:50%;bottom:36px;transform:translateX(-50%);z-index:10;
+background:#102033;color:#eef6ff;border:1px solid #7eb6e0;border-radius:12px;padding:12px 14px;
+min-width:240px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#shared-panel.open{display:block}
+#shared-panel h2{margin:0 0 8px;font-size:14px}
+#shared-panel p{margin:0 0 10px;font-size:12px;color:#b9d4ea}
+#shared-panel button{margin:0 6px 0 0;padding:8px 10px;border:0;border-radius:8px;font-weight:700;cursor:pointer}
+#choice{margin-top:8px;font-size:12px;min-height:16px}
+#top-asset{position:fixed;right:12px;top:12px;z-index:8;padding:10px 12px;border:0;border-radius:10px;
+background:#f4f7fb;color:#142030;font-weight:800;cursor:pointer}
+#switch{position:fixed;left:12px;top:12px;z-index:8;display:flex;gap:8px}
+#switch button{padding:8px 10px;border:0;border-radius:8px;font-weight:700;cursor:pointer}
+#qos-ret{position:fixed;left:-20000px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none}
+#ret-readout{position:fixed;left:8px;bottom:6px;z-index:9;font:600 11px ui-monospace,monospace;
+color:#dff3ff;background:rgba(6,14,24,.62);border:1px solid rgba(120,195,255,.28);border-radius:7px;padding:3px 7px}
+#in-frame-asset{position:absolute;left:18%;top:62%;z-index:5;padding:8px 10px;border:0;border-radius:8px;
+background:#ffe08a;font-weight:800;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="switch">
+  <button type="button" id="go-ext">exteriors</button>
+  <button type="button" id="go-int">interiors</button>
+</div>
+<button type="button" id="top-asset" data-object="top-page-asset">top-page asset</button>
+<div id="stage"></div>
+<iframe id="overlay" title="overlay" src="overlay-frame.html"></iframe>
+<div id="shared-panel">
+  <h2>sharedWith</h2>
+  <p>Memory swarm stays with its owner. Choose how this touch is held.</p>
+  <button type="button" data-opt="for-me">for me</button>
+  <button type="button" data-opt="with-them">with them</button>
+  <button type="button" data-opt="for-them">for them</button>
+  <div id="choice"></div>
+  <button type="button" id="shared-close">close</button>
+</div>
+<iframe id="qos-ret" title="return-channel" aria-hidden="true" tabindex="-1" scrolling="no" src="about:blank?ret"></iframe>
+<div id="ret-readout">waiting for nested view</div>
+<script src="wires.js"></script>
+<script>
+"use strict";
+// Top page for the shared wires. Reality is exteriors or interiors.
+// Multi-street and multi-room counts come from owner parcel parameters
+// data-streets and data-rooms on the html element (ht-level attributes).
+// Interactive assets sit inside a frame, overlay another frame, or sit on this top page.
+
+var stage = document.getElementById("stage");
+var overlay = document.getElementById("overlay");
+var sharedPanel = document.getElementById("shared-panel");
+var choice = document.getElementById("choice");
+var readout = document.getElementById("ret-readout");
+var params = QosWires.readParcelParams(document);
+var reality = params.reality === "interiors" ? "interiors" : "exteriors";
+var pos = { x: 50, y: 80 };
+var place = reality === "interiors" ? 2 : 3;
+
+// slotBox lays n frames in a row or column.
+// Input: index i >= 0, count n >= 1, viewport w/h > 0.
+// Output: { left, top, width, height } CSS px.
+function slotBox(i, n, w, h) {
+  var cols = n > 1 ? 2 : 1;
+  var rows = Math.ceil(n / cols);
+  var cw = Math.floor(w / cols), ch = Math.floor(h / rows);
+  var col = i % cols, row = Math.floor(i / cols);
+  return { left: col * cw, top: row * ch, width: cw, height: ch };
+}
+
+// mountFrames builds street or room frames from parcel counts.
+// Input: none. Uses reality, params.streets, params.rooms.
+// Output: none. stage children are replaced.
+function mountFrames() {
+  var n = reality === "interiors" ? params.rooms : params.streets;
+  var src = reality === "interiors" ? "room-frame.html" : "street-frame.html";
+  var w = innerWidth, h = innerHeight;
+  stage.innerHTML = "";
+  for (var i = 0; i < n; i++) {
+    var box = slotBox(i, n, w, h);
+    var slot = document.createElement("div");
+    slot.className = "frame-slot";
+    slot.style.left = box.left + "px";
+    slot.style.top = box.top + "px";
+    slot.style.width = box.width + "px";
+    slot.style.height = box.height + "px";
+    var fr = document.createElement("iframe");
+    fr.id = (reality === "interiors" ? "room-" : "street-") + i;
+    fr.title = fr.id;
+    fr.src = src + "?i=" + i;
+    fr.addEventListener("load", pushSize);
+    slot.appendChild(fr);
+    if (i === 0) {
+      var inside = document.createElement("button");
+      inside.type = "button";
+      inside.id = "in-frame-asset";
+      inside.dataset.object = "in-frame-asset";
+      inside.textContent = "in-frame asset";
+      slot.appendChild(inside);
+    }
+    stage.appendChild(slot);
+  }
+  document.documentElement.setAttribute("data-reality", reality);
+  place = reality === "interiors" ? 2 : 3;
+  pushSize();
+}
+
+// pushSize writes the down channel into every nested world frame and the overlay.
+// Input: none. Uses pos.x, pos.y, place.
+// Output: none.
+function pushSize() {
+  var size = QosWires.encodeSize(place, pos.x, pos.y);
+  var frames = stage.querySelectorAll("iframe");
+  for (var i = 0; i < frames.length; i++) {
+    var slot = frames[i].parentNode;
+    QosWires.writeFrameSize(frames[i], size.w, size.h, slot.clientWidth, slot.clientHeight, "absolute");
+  }
+  overlay.style.position = "fixed";
+  overlay.style.left = "0px";
+  overlay.style.top = "0px";
+  overlay.style.width = innerWidth + "px";
+  overlay.style.height = innerHeight + "px";
+  overlay.style.transform = "none";
+}
+
+// openShared shows the sharedWith options for one touched object.
+// Input: objectId string, length >= 1.
+// Output: none. Panel opens. Swarm content is not stored on this page.
+function openShared(objectId) {
+  sharedPanel.classList.add("open");
+  sharedPanel.dataset.object = objectId;
+  choice.textContent = "";
+  window.__shared = { open: true, objectId: objectId, choice: "", ext: params.ext };
+}
+
+// pickShared records one option: for-me, with-them, or for-them.
+// Input: opt string in that set.
+// Output: none. Other teams extend through params.ext, the ht URL payload.
+function pickShared(opt) {
+  choice.textContent = opt + (params.ext ? " · ext " + params.ext.slice(0, 24) : "");
+  window.__shared = { open: true, objectId: sharedPanel.dataset.object || "", choice: opt, ext: params.ext };
+}
+
+// closeShared hides the sharedWith panel.
+// Input: none. Output: none.
+function closeShared() {
+  sharedPanel.classList.remove("open");
+  window.__shared = { open: false, objectId: "", choice: "", ext: params.ext };
+}
+
+// pollReturn reads #qos-ret integer size. Timers, not rAF, match the measured return channel.
+// Input: none. Output: none. readout text updates when size changes.
+var lastRet = "";
+function pollReturn() {
+  var got = QosWires.readReturn();
+  var key = got.retSize[0] + "x" + got.retSize[1];
+  if (got.ok && key !== lastRet) {
+    lastRet = key;
+    readout.textContent = got.placeName + " · x " + got.x.toFixed(1) + " · y " + got.y.toFixed(1);
+    window.__ret = got;
+  }
+  setTimeout(pollReturn, 50);
+}
+
+document.getElementById("go-ext").addEventListener("click", function () {
+  reality = "exteriors";
+  closeShared();
+  mountFrames();
+});
+document.getElementById("go-int").addEventListener("click", function () {
+  reality = "interiors";
+  closeShared();
+  mountFrames();
+});
+document.getElementById("shared-close").addEventListener("click", closeShared);
+document.body.addEventListener("click", function (ev) {
+  var opt = ev.target && ev.target.getAttribute("data-opt");
+  if (opt) { pickShared(opt); return; }
+  var id = ev.target && ev.target.getAttribute("data-object");
+  if (id) openShared(id);
+});
+// __qosMove receives world position from a nested street or room frame.
+// Input: x in [0,100], y in [-33,183]. Output: none. Down-channel sizes update.
+window.__qosMove = function (x, y) {
+  pos.x = Math.max(0, Math.min(100, x));
+  pos.y = Math.max(-33, Math.min(183, y));
+  closeShared();
+  pushSize();
+};
+document.body.addEventListener("pointerdown", function (ev) {
+  if (ev.target && (ev.target.id === "top-asset" || ev.target.id === "in-frame-asset" || ev.target.closest("#switch") || ev.target.closest("#shared-panel"))) return;
+  pos.x = Math.max(0, Math.min(100, (ev.clientX / innerWidth) * 100));
+  pos.y = Math.max(-33, Math.min(183, (ev.clientY / innerHeight) * 216 - 33));
+  pushSize();
+});
+addEventListener("resize", function () { mountFrames(); });
+
+mountFrames();
+setTimeout(pollReturn, 50);
+window.__start = {
+  get reality() { return reality; },
+  get params() { return params; },
+  get pos() { return pos; }
+};
+</script>
+</body>
+</html>

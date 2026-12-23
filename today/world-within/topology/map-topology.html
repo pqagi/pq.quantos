@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Topology — 2D synthetic splat, top-down map</title>
+<style>
+body{font-size:0}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;position:relative}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#err{position:fixed;left:10px;top:10px;color:#ff9c9c;font:13px system-ui}
+</style></head><body>
+<canvas id="c"></canvas><div id="err"></div>
+<script>
+"use strict";
+let seed = 20261223;
+function rnd(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+
+// tier: 0 = core (roads, blue route, temple pin, arrow), 1 = soft structure (buildings), 2 = fine detail (ground, pavement, parks, trees, dashes, crossings)
+const S = [];
+function add(x, y, sx, sy, th, c, a, j, tier){
+  j = j || 0; tier = tier === undefined ? 2 : tier;
+  const k = () => (rnd() - .5) * 2 * j;
+  S.push({x, y, sx, sy, th, c:[c[0]+k(), c[1]+k(), c[2]+k()], a, tier});
+}
+
+function vcx(y){ return 50 + 6 * Math.sin((y - 75) / 48); }
+function h1y(x){ return 34 - 4 * Math.sin(x / 60); }
+function h2y(x){ return 115 + 3 * Math.sin(x / 50 + 1); }
+const VW = 7.2, HW = 6.2;
+
+const COL = {
+  ground:[232,231,226], pave:[214,214,209], road:[92,98,108], lane:[236,236,232],
+  build:[184,187,190], buildEdge:[146,150,156], park:[154,166,138], parkEdge:[122,134,108],
+  leaf:[104,128,92], leafIn:[140,160,118], trunk:[92,80,62],
+  route:[38,162,255], routeGlow:[110,210,255], pin:[246,248,252], pinIn:[42,52,68],
+  gold:[214,164,70], cyan:[120,215,255]
+};
+
+function fillRect(x0, y0, x1, y1, s, c, a, j, tier){
+  for (let y = y0 + s/2; y < y1; y += s) for (let x = x0 + s/2; x < x1; x += s)
+    add(x + (rnd()-.5)*s*.5, y + (rnd()-.5)*s*.5, s*.62, s*.62, rnd()*3.14, c, a, j, tier);
+}
+function onRoad(x, y, m){
+  m = m || 0;
+  if (Math.abs(x - vcx(y)) < VW + m) return true;
+  if (Math.abs(y - h1y(x)) < HW + m) return true;
+  if (Math.abs(y - h2y(x)) < HW + m) return true;
+  return false;
+}
+function nearRoad(x, y, m){ return onRoad(x, y, m); }
+
+function roadBand(dir, f, half, c){
+  const L = dir === 'v' ? 240 : 150;
+  for (let t = (dir === 'v' ? -90 : -50); t < L + 1; t += 0.65){
+    const cx = dir === 'v' ? f(t) : t, cy = dir === 'v' ? t : f(t);
+    const ang = dir === 'v' ? Math.atan2(1, f(t+.5) - f(t-.5)) : Math.atan2(f(t+.5) - f(t-.5), 1);
+    for (let o = -half; o <= half; o += 0.72){
+      const nx = -Math.sin(ang), ny = Math.cos(ang);
+      const x = cx + nx * o + (rnd()-.5)*.25, y = cy + ny * o + (rnd()-.5)*.25;
+      if (dir === 'h' && Math.abs(x - vcx(y)) < VW - .3) continue;
+      add(x, y, .72, .56, ang, c, .92, 4, 0);
+    }
+  }
+}
+function pavement(dir, f, half){
+  const L = dir === 'v' ? 240 : 150;
+  for (let t = (dir === 'v' ? -90 : -50); t < L + 1; t += 0.85){
+    const cx = dir === 'v' ? f(t) : t, cy = dir === 'v' ? t : f(t);
+    const ang = dir === 'v' ? Math.atan2(1, f(t+.5) - f(t-.5)) : Math.atan2(f(t+.5) - f(t-.5), 1);
+    for (const side of [-1, 1]) for (let o = half + .4; o < half + 2.2; o += .85){
+      const nx = -Math.sin(ang), ny = Math.cos(ang);
+      const x = cx + nx * side * o, y = cy + ny * side * o;
+      if (dir === 'h' && Math.abs(x - vcx(y)) < VW + 2.2) continue;
+      if (dir === 'v' && (Math.abs(y - h1y(x)) < HW + 2.2 || Math.abs(y - h2y(x)) < HW + 2.2)) continue;
+      add(x, y, .7, .7, 0, COL.pave, .95, 3, 2);
+    }
+  }
+}
+function laneDashes(dir, f){
+  const L = dir === 'v' ? 240 : 150;
+  for (let t = (dir === 'v' ? -90 : -50); t < L; t += 5.4){
+    for (let u = 0; u < 2.6; u += .65){
+      const tt = t + u;
+      const cx = dir === 'v' ? f(tt) : tt, cy = dir === 'v' ? tt : f(tt);
+      if (dir === 'v' && (Math.abs(tt - h1y(cx)) < HW + 2 || Math.abs(tt - h2y(cx)) < HW + 2)) continue;
+      if (dir === 'h' && Math.abs(tt - vcx(cy)) < VW + 2) continue;
+      const ang = dir === 'v' ? Math.atan2(1, f(tt+.5) - f(tt-.5)) : Math.atan2(f(tt+.5) - f(tt-.5), 1);
+      add(cx, cy, .52, .18, ang, COL.lane, .92, 2, 2);
+    }
+  }
+}
+function zebra(dir, cx, cy, half){
+  for (let o = -half + .7; o <= half - .7; o += 1.35){
+    for (let u = -1.4; u <= 1.4; u += .55){
+      const ax = dir === 'v' ? 1 : 0, ay = dir === 'v' ? 0 : 1;
+      const bx = dir === 'v' ? 0 : 1, by = dir === 'v' ? 1 : 0;
+      add(cx + ax * o + bx * u, cy + ay * o + by * u, .42, .3, dir === 'v' ? 0 : Math.PI/2, COL.lane, .95, 2, 2);
+    }
+  }
+}
+function building(x0, y0, x1, y1){
+  for (let y = y0; y <= y1; y += .85) for (let x = x0; x <= x1; x += .85){
+    if (nearRoad(x, y, 3.2)) continue;
+    const edge = x - x0 < .85 || x1 - x < .85 || y - y0 < .85 || y1 - y < .85;
+    add(x + (rnd()-.5)*.2, y + (rnd()-.5)*.2, .65, .65, 0, edge ? COL.buildEdge : COL.build, .95, 3, 1);
+  }
+}
+function park(x0, y0, x1, y1){
+  for (let y = y0; y <= y1; y += .85) for (let x = x0; x <= x1; x += .85){
+    if (nearRoad(x, y, 3.2)) continue;
+    const edge = x - x0 < .85 || x1 - x < .85 || y - y0 < .85 || y1 - y < .85;
+    add(x + (rnd()-.5)*.2, y + (rnd()-.5)*.2, .65, .65, 0, edge ? COL.parkEdge : COL.park, .95, 3, 2);
+  }
+}
+function tree(x, y, r){
+  if (nearRoad(x, y, 3.2 + r)) return;
+  add(x + .3, y + .3, r * .8, r * .8, 0, [60,70,60], .22, 0, 2);
+  add(x, y, r * .95, r * .95, 0, [96,120,84], .85, 4, 2);
+  const n = Math.round(r * 7);
+  for (let i = 0; i < n; i++){
+    const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * r;
+    add(x + Math.cos(a) * d, y + Math.sin(a) * d, r*.32, r*.26, rnd()*3.14, rnd() < .5 ? COL.leaf : COL.leafIn, .88, 6, 2);
+  }
+  add(x, y, r*.18, r*.18, 0, COL.trunk, .9, 0, 2);
+}
+function routeSeg(x0, y0, x1, y1){
+  const n = Math.max(2, Math.round(Math.hypot(x1-x0, y1-y0) / .7));
+  const th = Math.atan2(y1-y0, x1-x0);
+  for (let i = 0; i <= n; i++){
+    const t = i / n, x = x0 + (x1-x0)*t, y = y0 + (y1-y0)*t;
+    add(x, y, 1.55, 1.55, th, COL.routeGlow, .42, 0, 0);
+    add(x, y, .92, .92, th, COL.route, .98, 2, 0);
+  }
+}
+function templePin(x, y){
+  add(x, y + 1.8, 2.2, .9, 0, [20,30,45], .35, 0, 0);
+  for (let dy = -3.8; dy <= 1.2; dy += .55){
+    const r = dy < -1.2 ? 2.6 : Math.max(.35, (1.2 - dy) * 1.05);
+    for (let dx = -r; dx <= r; dx += .55){
+      if (dx*dx + (dy < -1.2 ? (dy+1.6)*(dy+1.6) : 0) > r*r + .4) continue;
+      add(x + dx, y + dy, .58, .58, 0, COL.pin, .98, 0, 0);
+    }
+  }
+  add(x, y - 1.6, 1.05, 1.05, 0, COL.pinIn, .98, 0, 0);
+}
+function arrow(x, y){
+  for (let t = 0; t < 4.2; t += .45) add(x, y + 2.0 + t, .55, .42, Math.PI/2, COL.cyan, .98, 2, 0);
+  for (let t = 0; t < 2.2; t += .35){
+    add(x - t, y + t*1.1, .45, .45, 0, COL.cyan, .98, 2, 0);
+    add(x + t, y + t*1.1, .45, .45, 0, COL.cyan, .98, 2, 0);
+  }
+}
+
+// Build splat scene
+fillRect(-40, -60, 140, 220, 4.5, COL.ground, .95, 3, 2);
+building(3, -30, 36, -6); building(64, -30, 97, -8); building(3, 2, 36, 24); building(64, 1, 97, 14);
+park(66, 16, 90, 27);
+park(4, 46, 36, 100);
+building(3, 124, 38, 147);
+building(64, 44, 97, 70); building(64, 74, 97, 104);
+building(62, 124, 97, 147);
+building(3, 154, 38, 180); building(62, 154, 97, 180);
+for (const [x,y,r] of [[8,50,2],[20,48,1.8],[30,54,2.2],[10,66,2.2],[22,62,1.8],[32,70,2],[7,80,2],[18,78,2.3],[29,84,2],[12,93,2],[25,95,1.9],[70,20,1.8],[80,22,2],[40,8,1.6],[60,12,1.6],[38,60,1.6],[62,60,1.6],[38,86,1.6],[62,88,1.6]]) tree(x, y, r);
+pavement('h', h1y, HW); pavement('h', h2y, HW); pavement('v', vcx, VW);
+roadBand('h', h1y, HW, COL.road); roadBand('h', h2y, HW, COL.road); roadBand('v', vcx, VW, COL.road);
+laneDashes('h', h1y); laneDashes('h', h2y); laneDashes('v', vcx);
+for (const hf of [h1y, h2y]){
+  const ix = vcx(hf(50)), iy = hf(ix);
+  zebra('v', vcx(iy - HW - 2.4), iy - HW - 2.4, VW);
+  zebra('v', vcx(iy + HW + 2.4), iy + HW + 2.4, VW);
+  zebra('h', ix - VW - 2.4, hf(ix - VW - 2.4), HW);
+  zebra('h', ix + VW + 2.4, hf(ix + VW + 2.4), HW);
+}
+
+// Blue route from You (y=80) up main road to intersection h1y, then slightly left to Temple
+const TEMPLE = { x: vcx(32) - 4, y: h1y(vcx(32) - 4) - 2 };
+const pts = [];
+for (let y = 84; y >= 34; y -= 4) pts.push([vcx(y), y]);
+pts.push([TEMPLE.x, TEMPLE.y]);
+for (let i = 0; i < pts.length - 1; i++) routeSeg(pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1]);
+// Secondary branch along h1y (like the map in the screenshots)
+routeSeg(TEMPLE.x, TEMPLE.y, 12, h1y(12));
+routeSeg(vcx(34), h1y(vcx(34)), vcx(12), 12);
+arrow(vcx(64), 60);
+templePin(TEMPLE.x, TEMPLE.y);
+
+const N = S.length;
+window.__splatCount = N;
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', {antialias:false, alpha:true, premultipliedAlpha:true});
+if (!gl){ document.getElementById('err').textContent = 'WebGL2 unavailable.'; throw 0; }
+
+const VS = `#version 300 es
+layout(location=0) in vec2 corner;
+layout(location=1) in vec2 iPos;
+layout(location=2) in vec4 iShape;
+layout(location=3) in vec4 iCol;
+layout(location=4) in float iRank;
+layout(location=5) in float iTier;
+uniform vec2 uScale;
+uniform vec2 uOffset;
+uniform vec2 viewport;
+uniform float reveal;
+uniform float uRelax;
+out vec4 vCol; out vec2 vP;
+void main(){
+  float sx = iShape.x * uScale.x, sy = iShape.y * uScale.y;
+  float c = iShape.z, s = iShape.w;
+  vec2 ax = vec2(c, s) * sx, ay = vec2(-s, c) * sy;
+  vec2 offset = 3.0 * (corner.x * ax + corner.y * ay);
+  vec2 px = iPos * uScale + uOffset;
+  vec2 ndc = px / (0.5 * viewport) - 1.0;
+  gl_Position = vec4(ndc.x + 2.0*offset.x/viewport.x, -(ndc.y + 2.0*offset.y/viewport.y), 0.0, 1.0);
+  float aMul = 1.0;
+  if (uRelax > 0.5) {
+    if (iTier > 1.5) { gl_Position = vec4(2.,2.,2.,1.); }
+    else if (iTier > 0.5) { aMul = 0.16; }
+  }
+  if (iRank > reveal) gl_Position = vec4(2.,2.,2.,1.);
+  vP = corner * 3.0;
+  vCol = vec4(iCol.rgb, iCol.a * aMul);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec4 vCol; in vec2 vP; out vec4 outCol;
+void main(){
+  float g = exp(-0.5*dot(vP,vP));
+  float a = min(0.99, vCol.a*g);
+  if (a < 1.0/255.0) discard;
+  outCol = vec4(vCol.rgb*a, a);
+}`;
+function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const uScale = gl.getUniformLocation(prog,'uScale'), uOffset = gl.getUniformLocation(prog,'uOffset'),
+      uVp = gl.getUniformLocation(prog,'viewport'), uReveal = gl.getUniformLocation(prog,'reveal'),
+      uRelax = gl.getUniformLocation(prog,'uRelax');
+
+gl.bindVertexArray(gl.createVertexArray());
+function buf(data, loc, size, divisor){
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  if (divisor) gl.vertexAttribDivisor(loc, 1);
+}
+buf(new Float32Array([-1,-1,1,-1,-1,1,1,1]), 0, 2, 0);
+const P = new Float32Array(N*2), SH = new Float32Array(N*4), C = new Float32Array(N*4), R = new Float32Array(N), T = new Float32Array(N);
+for (let i = 0; i < N; i++){ const p = S[i];
+  P[i*2] = p.x; P[i*2+1] = p.y;
+  SH[i*4] = p.sx; SH[i*4+1] = p.sy; SH[i*4+2] = Math.cos(p.th); SH[i*4+3] = Math.sin(p.th);
+  C[i*4] = Math.max(0, Math.min(255, p.c[0]))/255; C[i*4+1] = Math.max(0, Math.min(255, p.c[1]))/255;
+  C[i*4+2] = Math.max(0, Math.min(255, p.c[2]))/255; C[i*4+3] = p.a;
+  R[i] = i / N; T[i] = p.tier;
+}
+buf(P, 1, 2, 1); buf(SH, 2, 4, 1); buf(C, 3, 4, 1); buf(R, 4, 1, 1); buf(T, 5, 1, 1);
+
+// Width/height channel:
+// mode 0 (voice-intent, detailed/opaque): width = 1000 + round(carX * 10)
+// mode 1 (drive, relaxed/semi-transparent): width = 3000 + round(carX * 10)
+// height = 1000 + round((carY + 33) * 10)
+const BASE = 1000, MODE_STEP = 2000, SCALE = 10;
+const START = { x: vcx(80), y: 80 };
+const cam = { x: 50, y: 62 };
+
+function viewSize(){
+  try {
+    if (parent && parent !== window) {
+      const d = parent.document.getElementById('map-dock');
+      if (d && d.clientWidth > 0 && d.clientHeight > 0) return [d.clientWidth, d.clientHeight];
+      return [parent.innerWidth, parent.innerHeight];
+    }
+  } catch (e) {}
+  return [innerWidth, innerHeight];
+}
+function readSignal(){
+  const sw = innerWidth, sh = innerHeight;
+  if (sw < BASE || sh < BASE) return { x: START.x, y: START.y, mode: 0, ok: false };
+  const mode = sw >= BASE + MODE_STEP ? 1 : 0;
+  const x = (sw - BASE - mode * MODE_STEP) / SCALE;
+  const y = (sh - BASE) / SCALE - 33;
+  return { x, y, mode, ok: true };
+}
+function compensate(){
+  const [vw, vh] = viewSize();
+  canvas.style.position = 'absolute'; canvas.style.left = '0'; canvas.style.top = '0';
+  canvas.style.width = vw + 'px'; canvas.style.height = vh + 'px';
+  canvas.style.transformOrigin = '0 0';
+  canvas.style.transform = 'scale(' + (innerWidth / vw) + ',' + (innerHeight / vh) + ')';
+  return [vw, vh];
+}
+const t0 = performance.now();
+let running = false;
+function frame(now){
+  running = true;
+  const [vw, vh] = compensate();
+  const sig = readSignal();
+  const atStart = Math.abs(sig.x - START.x) < 0.15 && Math.abs(sig.y - START.y) < 0.15;
+  cam.x = atStart ? 50 : sig.x;
+  cam.y = atStart ? 58 : sig.y;
+  window.__map = { sig, cam: { x: cam.x, y: cam.y }, frame: [innerWidth, innerHeight], view: [vw, vh] };
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(1, vw * dpr | 0), h = Math.max(1, vh * dpr | 0);
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  const fit = Math.min(w / 92, h / 112);
+  const ox = w/2 - cam.x * fit, oy = h/2 - cam.y * fit;
+  gl.uniform2f(uScale, fit, fit); gl.uniform2f(uOffset, ox, oy); gl.uniform2f(uVp, w, h);
+  gl.uniform1f(uRelax, sig.mode ? 1.0 : 0.0);
+  const p = Math.min(1, (now - t0) / 900);
+  gl.uniform1f(uReveal, 1 - Math.pow(1 - p, 2) + 1e-6);
+  if (sig.mode) {
+    gl.clearColor(0.03 * 0.34, 0.06 * 0.34, 0.11 * 0.34, 0.34);
+  } else {
+    gl.clearColor(0.91, 0.906, 0.886, 1.0);
+  }
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+  if (p < 1) requestAnimationFrame(frame); else { running = false; }
+}
+requestAnimationFrame(frame);
+function kick(){ if (!running) requestAnimationFrame(frame); }
+window.addEventListener('resize', kick);
+try { if (parent && parent !== window) parent.addEventListener('resize', kick); } catch (e) {}
+</script></body></html>

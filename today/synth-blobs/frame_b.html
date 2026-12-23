@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Frame B</title></head>
+<body style="margin:0;overflow:hidden;">
+<script>
+// Reads signal from this iframe's innerWidth / innerHeight (no postMessage).
+// Input: none (reads window.innerWidth, window.innerHeight). Output: { w, h, resizeCount }.
+window.__reads = [];
+function sample() {
+  const s = { w: window.innerWidth, h: window.innerHeight, t: performance.now() };
+  window.__reads.push(s);
+  window.__last = s;
+  // If this is the clean receiver frame (role=clean), write signal back to #return-frame via width/height in rem!
+  const params = new URLSearchParams(location.search);
+  if (params.get("role") === "clean") {
+    try {
+      const ret = window.parent.document.getElementById("f-return");
+      if (ret) {
+        const rootPx = parseFloat(getComputedStyle(window.parent.document.documentElement).fontSize) || 16;
+        // Encode received (w, h) back in rem units on the return iframe
+        ret.style.width = (s.w / rootPx) + "rem";
+        ret.style.height = (s.h / rootPx) + "rem";
+      }
+    } catch (e) { window.__retErr = String(e); }
+  }
+}
+window.addEventListener("resize", sample);
+window.addEventListener("load", sample);
+sample();
+</script></body></html>
