@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Theme — map labels</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;font-family:system-ui,-apple-system,sans-serif;pointer-events:none;position:relative}
+#wrap{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
+.lbl{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font-weight:700;letter-spacing:.01em}
+.temple{font-size:17px;color:#142030;text-shadow:0 1px 4px rgba(255,255,255,.92)}
+.you{font-size:12px;color:#142030;background:rgba(255,255,255,.92);padding:3px 10px;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,.18)}
+.sub{font-size:10px;font-weight:600;color:#4a5568;text-shadow:0 1px 2px rgba(255,255,255,.8)}
+.eta{position:absolute;left:10px;bottom:10px;background:rgba(22,30,44,.86);color:#e8f0fa;font-size:10px;padding:5px 9px;border-radius:7px;line-height:1.25}
+.mic-you{position:absolute;left:10px;top:10px;background:rgba(28,36,50,.84);color:#fff;font-size:11px;font-weight:600;padding:4px 9px;border-radius:7px}
+#wrap.drive .temple{color:#f4f8ff;text-shadow:0 2px 8px rgba(0,0,0,.85);font-size:16px}
+#wrap.drive .you{background:rgba(14,28,48,.78);color:#8be4ff;border:1px solid rgba(90,195,255,.5)}
+#wrap.drive .sub, #wrap.drive .eta, #wrap.drive .mic-you{opacity:0}
+</style></head><body>
+<div id="wrap">
+  <div id="temple" class="lbl temple">Temple</div>
+  <div id="you" class="lbl you">You</div>
+  <div id="s1" class="lbl sub">QuantOS Driver</div>
+  <div id="s2" class="lbl sub">Routing to temple</div>
+  <div id="mic" class="mic-you">🎙 You</div>
+  <div id="eta" class="eta">ETA to temple<br><b id="dist">1.2 km · 5 min</b></div>
+</div>
+<script>
+"use strict";
+const BASE = 1000, MODE_STEP = 2000, SCALE = 10;
+function vcx(y){ return 50 + 6 * Math.sin((y - 75) / 48); }
+function h1y(x){ return 34 - 4 * Math.sin(x / 60); }
+const START = { x: vcx(80), y: 80 };
+const TEMPLE = { x: vcx(32) - 4, y: h1y(vcx(32) - 4) - 2 };
+const wrap = document.getElementById('wrap');
+
+function viewSize(){
+  try {
+    if (parent && parent !== window) {
+      const d = parent.document.getElementById('map-dock');
+      if (d && d.clientWidth > 0 && d.clientHeight > 0) return [d.clientWidth, d.clientHeight];
+      return [parent.innerWidth, parent.innerHeight];
+    }
+  } catch (e) {}
+  return [innerWidth, innerHeight];
+}
+function readSignal(){
+  const sw = innerWidth, sh = innerHeight;
+  if (sw < BASE || sh < BASE) return { x: START.x, y: START.y, mode: 0 };
+  const mode = sw >= BASE + MODE_STEP ? 1 : 0;
+  return { x: (sw - BASE - mode * MODE_STEP) / SCALE, y: (sh - BASE) / SCALE - 33, mode };
+}
+function place(){
+  const [vw, vh] = viewSize();
+  wrap.style.width = vw + 'px'; wrap.style.height = vh + 'px';
+  wrap.style.transform = 'scale(' + (innerWidth / vw) + ',' + (innerHeight / vh) + ')';
+  const sig = readSignal();
+  wrap.className = sig.mode ? 'drive' : '';
+  const atStart = Math.abs(sig.x - START.x) < 0.15 && Math.abs(sig.y - START.y) < 0.15;
+  const cx = atStart ? 50 : sig.x, cy = atStart ? 58 : sig.y;
+  const fit = Math.min(vw / 92, vh / 112);
+  const proj = (x, y) => [vw/2 + (x - cx) * fit, vh/2 + (y - cy) * fit];
+  const put = (id, x, y) => { const e = document.getElementById(id), [px, py] = proj(x, y); e.style.left = px + 'px'; e.style.top = py + 'px'; };
+  put('temple', TEMPLE.x + 14, TEMPLE.y - 1);
+  put('you', sig.x, sig.y + 9);
+  put('s1', 74, 58);
+  put('s2', 20, 74);
+  const km = Math.max(0.1, (Math.hypot(sig.x - TEMPLE.x, sig.y - TEMPLE.y) / 48) * 1.2);
+  const mins = Math.max(1, Math.round(km * 4.2));
+  document.getElementById('dist').textContent = km.toFixed(1) + ' km · ' + mins + ' min';
+}
+addEventListener('resize', place);
+place();
+</script></body></html>

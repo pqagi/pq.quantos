@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Frame C</title></head>
+<body style="margin:0;overflow:hidden;">
+<iframe id="child" style="border:0;display:block;"></iframe>
+<iframe id="ret" style="border:0;display:block;width:1rem;height:1rem;"></iframe>
+<div id="leaf-ev" onclick="window.__leafEv=1"></div>
+<script>
+// Recursive frame for Suite C. Inherits series rule via URL params & layout size (no postMessage).
+const p = new URLSearchParams(location.search);
+const depth = parseInt(p.get("d") || "0", 10);
+const maxDepth = parseInt(p.get("max") || "1", 10);
+const enc = p.get("enc") || "base62";
+const sameUrl = p.get("sameUrl") === "1";
+
+window.__info = { depth, maxDepth, enc, w: window.innerWidth, h: window.innerHeight, leafEv: 0, inheritedOk: true, retW: 0, retH: 0 };
+
+if (depth < maxDepth) {
+  const ch = document.getElementById("child");
+  // Propagate exact innerWidth/innerHeight in rem to next depth
+  const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  ch.style.width = (window.innerWidth / rootPx) + "rem";
+  ch.style.height = (window.innerHeight / rootPx) + "rem";
+  ch.onload = () => {
+    window.__info.childLoaded = true;
+  };
+  ch.src = sameUrl ? "/frame_c.html?sameUrl=1&max=" + maxDepth : `/frame_c.html?d=${depth + 1}&max=${maxDepth}&enc=${enc}`;
+} else {
+  // Leaf node: fire declarative event-based attribute and write channel-back width/height up to root!
+  document.getElementById("leaf-ev").click();
+  window.__info.leafEv = window.__leafEv || 0;
+  // Walk up parent chain via return iframe sizing (same-origin, zero postMessage)
+  try {
+    let cur = window;
+    const leafW = window.innerWidth;
+    const leafH = window.innerHeight;
+    while (cur && cur.parent && cur.parent !== cur) {
+      const r = cur.parent.document.getElementById("ret");
+      if (r) {
+        const rootPx = parseFloat(getComputedStyle(cur.parent.document.documentElement).fontSize) || 16;
+        r.style.width = (leafW / rootPx) + "rem";
+        r.style.height = (leafH / rootPx) + "rem";
+      }
+      cur = cur.parent;
+    }
+  } catch (e) { window.__info.retErr = String(e); }
+}
+</script></body></html>

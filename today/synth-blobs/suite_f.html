@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Suite F — Universal JS Image, QR Upcycle/ECC/Mutation, Containers-over-Containers</title>
+<style>
+  body { margin: 0; font-family: monospace; background: #0a1420; color: #e8ecf1; }
+  #layers-host { position: relative; width: 256px; height: 256px; overflow: hidden; }
+  .crop-box { position: absolute; overflow: hidden; }
+  .crop-box img { position: absolute; image-rendering: pixelated; }
+</style>
+<script src="/core.js"></script>
+</head><body>
+<div id="layers-host"></div>
+<script>
+// === 1. Universal JS Image payload: reusable JS syntax, functions, vars, properties for QR & URLs ===
+// HTML and CSS dictionaries are outsourced externally (W3C Webref: @webref/elements & @webref/css).
+// This image carries ONLY JavaScript nodes.
+
+const JS_NODES = [
+  {
+    id: "js/vars/gf_tables",
+    kind: "js_var",
+    code: `(() => {
+      const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        EXP[i] = x; LOG[x] = i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+      return { EXP, LOG };
+    })()`,
+  },
+  {
+    id: "js/fn/gf_mul",
+    kind: "js_function",
+    code: `(a, b, GF) => (a === 0 || b === 0) ? 0 : GF.EXP[GF.LOG[a] + GF.LOG[b]]`,
+  },
+  {
+    id: "js/fn/rs_encode",
+    kind: "js_function",
+    code: `(data, ecCount, GF, gfMul) => {
+      // Compute Reed-Solomon generator polynomial over GF(256) (QR poly 0x11d).
+      // Input: data (Uint8Array, len 1..223), ecCount (int 2..32). Output: Uint8Array of length data.length + ecCount.
+      let gen = [1];
+      for (let i = 0; i < ecCount; i++) {
+        const next = new Array(gen.length + 1).fill(0);
+        const factor = GF.EXP[i];
+        for (let j = 0; j < gen.length; j++) {
+          next[j] ^= gen[j];
+          next[j + 1] ^= gfMul(gen[j], factor, GF);
+        }
+        gen = next;
+      }
+      const msg = new Uint8Array(data.length + ecCount);
+      msg.set(data, 0);
+      for (let i = 0; i < data.length; i++) {
+        const coef = msg[i];
+        if (coef !== 0) {
+          for (let j = 1; j < gen.length; j++) msg[i + j] ^= gfMul(gen[j], coef, GF);
+        }
+      }
+      const out = new Uint8Array(data.length + ecCount);
+      out.set(data, 0);
+      out.set(msg.slice(data.length), data.length);
+      return out;
+    }`,
+  },
+  {
+    id: "js/fn/rs_correct",
+    kind: "js_function",
+    code: `(codewords, ecCount, GF, gfMul) => {
+      // Reed-Solomon error correction (Berlekamp-Massey + Chien search + Forney).
+      // Input: codewords (Uint8Array), ecCount (int 2..32). Output: { ok, fixedCount, data: Uint8Array }.
+      const cw = new Uint8Array(codewords);
+      const n = cw.length;
+      // 1. Syndromes
+      const S = new Uint8Array(ecCount);
+      let hasErr = false;
+      for (let i = 0; i < ecCount; i++) {
+        let v = 0;
+        const alphaI = GF.EXP[i];
+        for (let j = 0; j < n; j++) v = gfMul(v, alphaI, GF) ^ cw[j];
+        S[i] = v;
+        if (v !== 0) hasErr = true;
+      }
+      if (!hasErr) return { ok: true, fixedCount: 0, data: cw.slice(0, n - ecCount) };
+
+      // 2. Berlekamp-Massey for error locator poly C(x)
+      let C = [1], B = [1], L = 0, m = 1, b = 1;
+      for (let r = 0; r < ecCount; r++) {
+        let d = S[r];
+        for (let i = 1; i <= L; i++) d ^= gfMul(C[i], S[r - i], GF);
+        if (d === 0) { m++; }
+        else {
+          const T = C.slice();
+          const coef = gfMul(d, GF.EXP[255 - GF.LOG[b]], GF);
+          while (C.length < B.length + m) C.push(0);
+          for (let i = 0; i < B.length; i++) C[i + m] ^= gfMul(coef, B[i], GF);
+          if (2 * L <= r) { L = r + 1 - L; B = T; b = d; m = 1; } else { m++; }
+        }
+      }
+      if (L > Math.floor(ecCount / 2)) return { ok: false, fixedCount: -1, data: cw.slice(0, n - ecCount) };
+
+      // 3. Chien search for error positions
+      const errPos = [];
+      for (let i = 0; i < n; i++) {
+        const xInv = GF.EXP[(255 - (i % 255)) % 255];
+        let val = C[0], xp = 1;
+        for (let j = 1; j < C.length; j++) {
+          xp = gfMul(xp, xInv, GF);
+          val ^= gfMul(C[j], xp, GF);
+        }
+        if (val === 0) errPos.push(n - 1 - i);
+      }
+      if (errPos.length !== L) return { ok: false, fixedCount: -1, data: cw.slice(0, n - ecCount) };
+
+      // 4. Error evaluator poly Omega(x) = (S(x) * C(x)) mod x^ecCount
+      const Omega = new Array(ecCount).fill(0);
+      for (let i = 0; i < ecCount; i++) {
+        for (let j = 0; j < C.length && i + j < ecCount; j++) {
+          Omega[i + j] ^= gfMul(S[i], C[j], GF);
+        }
+      }
+
+      // 5. Forney magnitudes
+      for (const pos of errPos) {
+        const p = n - 1 - pos;
+        const xInv = GF.EXP[(255 - (p % 255)) % 255];
+        const x = GF.EXP[p % 255];
+        let num = 0, xp = 1;
+        for (let i = 0; i < ecCount; i++) { num ^= gfMul(Omega[i], xp, GF); xp = gfMul(xp, xInv, GF); }
+        let den = 0; xp = 1;
+        for (let i = 1; i < C.length; i += 2) { den ^= gfMul(C[i], xp, GF); xp = gfMul(xp, gfMul(xInv, xInv, GF), GF); }
+        if (den === 0) return { ok: false, fixedCount: -1, data: cw.slice(0, n - ecCount) };
+        const mag = gfMul(x, gfMul(num, GF.EXP[255 - GF.LOG[den]], GF), GF);
+        cw[pos] ^= mag;
+      }
+
+      // 6. Verify syndromes are all zero
+      for (let i = 0; i < ecCount; i++) {
+        let v = 0;
+        const alphaI = GF.EXP[i];
+        for (let j = 0; j < n; j++) v = gfMul(v, alphaI, GF) ^ cw[j];
+        if (v !== 0) return { ok: false, fixedCount: -1, data: cw.slice(0, n - ecCount) };
+      }
+      return { ok: true, fixedCount: errPos.length, data: cw.slice(0, n - ecCount) };
+    }`,
+  },
+  {
+    id: "js/prop/qr_geometry",
+    kind: "js_property",
+    code: `{"size":33,"modulePx":4,"ecCount":16,"dataBytes":64,"finderSize":7,"budgetSegMax":200,"budgetTotalMax":600}`,
+  },
+  {
+    id: "js/fn/qr_pack_matrix",
+    kind: "js_function",
+    code: `(codewords, size) => {
+      // Pack RS-protected codewords into a 33x33 QR-structured binary matrix (finder + timing + data/ECC modules).
+      // Input: codewords (Uint8Array), size (int, 33). Output: Uint8Array(size*size) of 0|1.
+      const m = new Uint8Array(size * size);
+      const reserved = new Uint8Array(size * size);
+      const setRes = (x, y, v) => {
+        if (x < 0 || y < 0 || x >= size || y >= size) return;
+        m[y * size + x] = v; reserved[y * size + x] = 1;
+      };
+      // 3 Finder patterns (7x7 + 1px separator)
+      for (const [ox, oy] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
+        for (let dy = -1; dy <= 7; dy++) for (let dx = -1; dx <= 7; dx++) {
+          const inBox = dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6;
+          const border = dx === 0 || dx === 6 || dy === 0 || dy === 6;
+          const center = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
+          setRes(ox + dx, oy + dy, inBox && (border || center) ? 1 : 0);
+        }
+      }
+      // Timing patterns
+      for (let i = 8; i < size - 8; i++) {
+        setRes(i, 6, i % 2 === 0 ? 1 : 0);
+        setRes(6, i, i % 2 === 0 ? 1 : 0);
+      }
+      // Place codeword bits row-major into non-reserved modules
+      let bitIdx = 0;
+      const totalBits = codewords.length * 8;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          if (reserved[y * size + x]) continue;
+          if (bitIdx < totalBits) {
+            const byte = codewords[bitIdx >> 3];
+            const bit = (byte >> (7 - (bitIdx & 7))) & 1;
+            m[y * size + x] = bit;
+            bitIdx++;
+          }
+        }
+      }
+      return { matrix: m, reserved };
+    }`,
+  },
+  {
+    id: "js/fn/qr_read_matrix",
+    kind: "js_function",
+    code: `(matrix, reserved, size, totalBytes) => {
+      // Extract codeword bytes back from 33x33 binary QR matrix.
+      // Input: matrix (Uint8Array), reserved (Uint8Array), size (int), totalBytes (int). Output: Uint8Array.
+      const out = new Uint8Array(totalBytes);
+      let bitIdx = 0;
+      const totalBits = totalBytes * 8;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          if (reserved[y * size + x]) continue;
+          if (bitIdx < totalBits) {
+            if (matrix[y * size + x]) out[bitIdx >> 3] |= (1 << (7 - (bitIdx & 7)));
+            bitIdx++;
+          }
+        }
+      }
+      return out;
+    }`,
+  },
+  {
+    id: "js/fn/url_bidirectional",
+    kind: "js_function",
+    code: `(gitBlobLib) => {
+      // Bidirectional on-the-fly URL shortener reusing pqagi/QuantOS base62 blob library
+      // and pqagi/pq.compiler <=200-char segment / <=600-char QR budget.
+      const rev = new Map();
+      for (const [k, v] of Object.entries(gitBlobLib)) rev.set(v, k);
+      return {
+        shorten(fullUrl) {
+          const partsRaw = fullUrl.split("/"); if (partsRaw.length !== 8 || partsRaw[2] !== "quantos.one") throw new Error("Not a quantOS parcel URL"); const m = [fullUrl, partsRaw[3].slice(3), partsRaw[4].slice(3), partsRaw[5].slice(3), partsRaw[6].slice(3)];
+          if (!m) throw new Error("Not a quantOS parcel URL");
+          const parts = [m[1], m[2], m[3], m[4]].map((seg) => {
+            if (rev.has(seg)) return "g:" + rev.get(seg);
+            // Register on-the-fly in local mirror of pqagi/QuantOS blob store
+            const id = "k" + rev.size.toString(36);
+            gitBlobLib[id] = seg;
+            rev.set(seg, id);
+            return "g:" + id;
+          });
+          return "https://quantos.one/q/" + parts.join(".");
+        },
+        expand(shortUrl) {
+          const prefix = "https://quantos.one/q/"; if (!shortUrl.startsWith(prefix)) throw new Error("Not a shortened quantOS URL"); const m = [shortUrl, shortUrl.slice(prefix.length)];
+          if (!m) throw new Error("Not a shortened quantOS URL");
+          const segs = m[1].split(".").map((tok) => {
+            const key = tok.startsWith("g:") ? tok.slice(2) : tok;
+            const val = gitBlobLib[key];
+            if (!val) throw new Error("Missing Git blob key: " + key);
+            return val;
+          });
+          return "https://quantos.one/ht_" + segs[0] + "/he_" + segs[1] + "/bo_" + segs[2] + "/fo_" + segs[3] + "/base.html";
+        },
+      };
+    }`,
+  },
+];
+
+// Pack JS_NODES into one Universal JavaScript Image PNG, decode it back from PNG, and execute all QR + URL tests.
+// Input: { seed, cropLayerCounts, subpixelOffsets }. Output: Promise<metrics>.
+window.runSuiteF = async function ({ seed = 20261223 } = {}) {
+  const t0 = performance.now();
+
+  // 1. Pack JS_NODES into one Universal JavaScript Image (base62 encoded in RGB, A=255)
+  const blobs = JS_NODES.map((n) => ({
+    address: n.id,
+    kind: n.kind,
+    raw: n.code,
+    encoded: SynthCore.encodeStr(n.code, "base62"),
+  }));
+  const packed = SynthCore.packMatrixImage(blobs, 4096);
+  const jsImgUrl = packed.canvas.toDataURL("image/png");
+
+  // Decode JS image back via <img> -> <canvas>
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = jsImgUrl; });
+  const decC = document.createElement("canvas");
+  decC.width = img.naturalWidth; decC.height = img.naturalHeight;
+  const decX = decC.getContext("2d", { willReadFrequently: true });
+  decX.drawImage(img, 0, 0);
+  const rgba = decX.getImageData(0, 0, decC.width, decC.height).data;
+
+  // Evaluate every JS node directly from the decoded Universal JS Image!
+  const decodedNodes = {};
+  let jsNodesExact = 0;
+  for (const b of blobs) {
+    const code = SynthCore.readFromMatrixRGBA(rgba, packed.index.get(b.address), "base62");
+    if (code === b.raw) jsNodesExact++;
+    decodedNodes[b.address] = code;
+  }
+
+  const GF = (0, eval)(decodedNodes["js/vars/gf_tables"]);
+  const gfMul = (0, eval)(decodedNodes["js/fn/gf_mul"]);
+  const rsEncode = (0, eval)(decodedNodes["js/fn/rs_encode"]);
+  const rsCorrect = (0, eval)(decodedNodes["js/fn/rs_correct"]);
+  const qrGeom = JSON.parse(decodedNodes["js/prop/qr_geometry"]);
+  const qrPack = (0, eval)(decodedNodes["js/fn/qr_pack_matrix"]);
+  const qrRead = (0, eval)(decodedNodes["js/fn/qr_read_matrix"]);
+  const makeShortener = (0, eval)(decodedNodes["js/fn/url_bidirectional"]);
+
+  // 2. Bidirectional Shortened URL reusing pqagi/QuantOS Git blob library
+  const pqagiGitBlobLib = {
+    "ht-lang-en": "4FoT3Gyvkf50VfSlwydKmzDX4P",
+    "he-bridge": "2gARmxKbDwpyG0egF2mMjiEMX9issJuVB5ncBCm1Iz9QRTrDX6Gm",
+    "fo-empty": "8Dt",
+  };
+  const shortener = makeShortener(pqagiGitBlobLib);
+
+  const makeLongParcel = (tag, payloadLen) => {
+    const bo = SynthCore.encodeStr(`{"tag":"${tag}","p":"${"x".repeat(payloadLen)}"}`, "base62").replace(/^\d+_/, "");
+    return `https://quantos.one/ht_${pqagiGitBlobLib["ht-lang-en"]}/he_${pqagiGitBlobLib["he-bridge"]}/bo_${bo}/fo_${pqagiGitBlobLib["fo-empty"]}/base.html`;
+  };
+  const fullUrlA = makeLongParcel("qr-alpha", 1200);
+  const fullUrlB = makeLongParcel("qr-beta", 2400);
+  const fullUrlC = makeLongParcel("qr-gamma", 4800);
+
+  const shortA = shortener.shorten(fullUrlA);
+  const shortB = shortener.shorten(fullUrlB);
+  const shortC = shortener.shorten(fullUrlC);
+
+  const expandOkA = shortener.expand(shortA) === fullUrlA;
+  const expandOkB = shortener.expand(shortB) === fullUrlB;
+  const expandOkC = shortener.expand(shortC) === fullUrlC;
+
+  // Helper: encode fixed-length 64-byte UTF-8 payload + 16-byte RS ECC -> 33x33 QR matrix
+  const encodeQr = (urlStr) => {
+    const data = new Uint8Array(qrGeom.dataBytes);
+    const bytes = new TextEncoder().encode(urlStr);
+    data[0] = bytes.length;
+    data.set(bytes.slice(0, qrGeom.dataBytes - 1), 1);
+    const cw = rsEncode(data, qrGeom.ecCount, GF, gfMul);
+    const { matrix, reserved } = qrPack(cw, qrGeom.size);
+    return { data, cw, matrix, reserved };
+  };
+
+  const decodeQr = (matrix, reserved) => {
+    const cw = qrRead(matrix, reserved, qrGeom.size, qrGeom.dataBytes + qrGeom.ecCount);
+    const res = rsCorrect(cw, qrGeom.ecCount, GF, gfMul);
+    if (!res.ok) return { ok: false, fixedCount: res.fixedCount, url: null };
+    const len = res.data[0];
+    const url = new TextDecoder().decode(res.data.slice(1, 1 + len));
+    return { ok: true, fixedCount: res.fixedCount, url };
+  };
+
+  const qrA = encodeQr(shortA);
+  const qrB = encodeQr(shortB);
+  const qrC = encodeQr(shortC);
+
+  // 3. QR Error Correction Stress Sweep (0..12 corrupted bytes, ecCount=16 => theoretical max 8 bytes)
+  const eccSweep = [];
+  for (let errs = 0; errs <= 12; errs++) {
+    const corrupted = new Uint8Array(qrA.cw);
+    for (let e = 0; e < errs; e++) corrupted[e * 5] ^= 0x5a;
+    const { matrix, reserved } = qrPack(corrupted, qrGeom.size);
+    const dec = decodeQr(matrix, reserved);
+    eccSweep.push({
+      injectedByteErrors: errs,
+      recovered: dec.ok && dec.url === shortA,
+      fixedCount: dec.fixedCount,
+    });
+  }
+
+  // 4. Image-over-Image Cropped by Left/Right/Up/Down (Containers-over-Containers, NO iframes)
+  //    + Coordinate Maps + QR-to-QR Mutation (QR A -> QR B -> QR C) + Image-to-Text!
+  const renderMatrixToCanvas = (mat, size, modPx) => {
+    const c = document.createElement("canvas");
+    c.width = size * modPx; c.height = size * modPx;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    for (let y = 0; y < size; y++) for (let col = 0; col < size; col++) {
+      x.fillStyle = mat[y * size + col] ? "#000000" : "#ffffff";
+      x.fillRect(col * modPx, y * modPx, modPx, modPx);
+    }
+    return c;
+  };
+
+  // Build XOR delta image atlas containing two side-by-side delta tiles: [Delta A->B | Delta B->C]
+  // Cropping via left/right/up/down container offsets selects which delta tile overlays the base QR!
+  const tilePx = qrGeom.size * qrGeom.modulePx; // 132px
+  const deltaAB = new Uint8Array(qrGeom.size * qrGeom.size);
+  const deltaBC = new Uint8Array(qrGeom.size * qrGeom.size);
+  for (let i = 0; i < deltaAB.length; i++) {
+    deltaAB[i] = qrA.matrix[i] ^ qrB.matrix[i];
+    deltaBC[i] = qrB.matrix[i] ^ qrC.matrix[i];
+  }
+  const atlasC = document.createElement("canvas");
+  atlasC.width = tilePx * 2; atlasC.height = tilePx;
+  const atlasX = atlasC.getContext("2d", { willReadFrequently: true });
+  const cAB = renderMatrixToCanvas(deltaAB, qrGeom.size, qrGeom.modulePx);
+  const cBC = renderMatrixToCanvas(deltaBC, qrGeom.size, qrGeom.modulePx);
+  atlasX.drawImage(cAB, 0, 0);
+  atlasX.drawImage(cBC, tilePx, 0);
+  const atlasUrl = atlasC.toDataURL("image/png");
+
+  // Coordinate map for cropping containers-over-containers (left/right/top/bottom offsets)
+  const coordMap = [
+    { id: "mut_A_to_B", cropLeft: 0, cropTop: 0, cropRight: tilePx, cropBottom: tilePx, targetUrl: shortB, fullUrl: fullUrlB },
+    { id: "mut_B_to_C", cropLeft: tilePx, cropTop: 0, cropRight: tilePx * 2, cropBottom: tilePx, targetUrl: shortC, fullUrl: fullUrlC },
+  ];
+
+  // Mount real DOM containers-over-containers (plain <div>s with overflow:hidden and left/top crop offsets)
+  const host = document.getElementById("layers-host");
+  host.innerHTML = "";
+  const baseCanvas = renderMatrixToCanvas(qrA.matrix, qrGeom.size, qrGeom.modulePx);
+  const baseImg = document.createElement("img");
+  baseImg.src = baseCanvas.toDataURL("image/png");
+  const baseBox = document.createElement("div");
+  baseBox.className = "crop-box";
+  baseBox.style.cssText = `left:0px;top:0px;width:${tilePx}px;height:${tilePx}px;`;
+  baseBox.appendChild(baseImg);
+  host.appendChild(baseBox);
+
+  // Apply mutation A -> B and B -> C via cropped overlay container + image-to-text readout
+  const applyCroppedMutation = (baseMat, entry, offsetErrPx = 0) => {
+    const overlayBox = document.createElement("div");
+    overlayBox.className = "crop-box";
+    overlayBox.style.cssText = `left:0px;top:0px;width:${tilePx}px;height:${tilePx}px;`;
+    const ovImg = document.createElement("img");
+    ovImg.src = atlasUrl;
+    ovImg.style.left = -(entry.cropLeft + offsetErrPx) + "px";
+    ovImg.style.top = -entry.cropTop + "px";
+    overlayBox.appendChild(ovImg);
+    host.appendChild(overlayBox);
+
+    // Sample cropped region from atlas at (cropLeft + offsetErrPx, cropTop) with bilinear canvas drawImage
+    const sampleC = document.createElement("canvas");
+    sampleC.width = tilePx; sampleC.height = tilePx;
+    const sx = sampleC.getContext("2d", { willReadFrequently: true });
+    sx.imageSmoothingEnabled = offsetErrPx !== 0; // sub-pixel browser compositing introduces smoothing
+    sx.drawImage(atlasC, -(entry.cropLeft + offsetErrPx), -entry.cropTop);
+    const sRgba = sx.getImageData(0, 0, tilePx, tilePx).data;
+
+    // Image-to-text: read module centers and XOR with baseMat
+    const outMat = new Uint8Array(qrGeom.size * qrGeom.size);
+    const half = Math.floor(qrGeom.modulePx / 2);
+    for (let y = 0; y < qrGeom.size; y++) {
+      for (let x = 0; x < qrGeom.size; x++) {
+        const px = x * qrGeom.modulePx + half;
+        const py = y * qrGeom.modulePx + half;
+        const idx = (py * tilePx + px) * 4;
+        const isBlack = sRgba[idx] < 128 ? 1 : 0;
+        outMat[y * qrGeom.size + x] = baseMat[y * qrGeom.size + x] ^ isBlack;
+      }
+    }
+    return outMat;
+  };
+
+  const mutatedBMat = applyCroppedMutation(qrA.matrix, coordMap[0], 0);
+  const decB = decodeQr(mutatedBMat, qrB.reserved);
+  const mutatedCMat = applyCroppedMutation(mutatedBMat, coordMap[1], 0);
+  const decQrC = decodeQr(mutatedCMat, qrC.reserved);
+
+  // 5. Stress-test crop offset misalignment (0px, 0.5px, 1px, 1.5px, 2px, 2.5px, 3px) to find exact image-to-text break!
+  const cropOffsetStress = [];
+  for (const off of [0, 0.5, 1, 1.5, 2, 2.5, 3, 4]) {
+    const mTest = applyCroppedMutation(qrA.matrix, coordMap[0], off);
+    const dTest = decodeQr(mTest, qrB.reserved);
+    cropOffsetStress.push({
+      cropOffsetErrPx: off,
+      decodedOk: dTest.ok && dTest.url === shortB,
+      rsFixedBytes: dTest.fixedCount,
+    });
+  }
+
+  // 6. Stress-test Container-over-Container DOM stack depth (1..1024 overlaid cropped <div> layers)
+  const layerScale = [];
+  for (const layers of [1, 4, 16, 64, 256, 1024]) {
+    const lt0 = performance.now();
+    host.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < layers; i++) {
+      const box = document.createElement("div");
+      box.className = "crop-box";
+      box.style.left = (i % 4) + "px";
+      box.style.top = (i % 4) + "px";
+      box.style.width = tilePx + "px";
+      box.style.height = tilePx + "px";
+      const im = document.createElement("img");
+      im.src = atlasUrl;
+      im.style.left = -((i % 2) * tilePx) + "px";
+      im.style.top = "0px";
+      box.appendChild(im);
+      frag.appendChild(box);
+    }
+    host.appendChild(frag);
+    const rect = host.getBoundingClientRect();
+    layerScale.push({
+      layers,
+      msLayout: +(performance.now() - lt0).toFixed(2),
+      hostOk: rect.width === 256 && rect.height === 256,
+    });
+  }
+
+  return {
+    seed,
+    jsImage: {
+      nodeCount: JS_NODES.length,
+      jsNodesExact,
+      allJsNodesDecoded: jsNodesExact === JS_NODES.length,
+      width: packed.width,
+      height: packed.height,
+      totalBytes: packed.totalBytes,
+      pngChars: jsImgUrl.length,
+      externalHtmlCssDict: "W3C Webref (@webref/elements, @webref/css — https://github.com/w3c/webref)",
+    },
+    bidirectionalUrl: {
+      gitLibraryReused: "pqagi/QuantOS (blobs/*.b62 + ht_/he_/bo_/fo_ base62 grammar) & pqagi/pq.compiler (200-char seg / 600-char QR budget)",
+      samples: [
+        { name: "A", fullChars: fullUrlA.length, shortChars: shortA.length, shortUrl: shortA, fitsQr600: shortA.length <= 600, roundTripExact: expandOkA },
+        { name: "B", fullChars: fullUrlB.length, shortChars: shortB.length, shortUrl: shortB, fitsQr600: shortB.length <= 600, roundTripExact: expandOkB },
+        { name: "C", fullChars: fullUrlC.length, shortChars: shortC.length, shortUrl: shortC, fitsQr600: shortC.length <= 600, roundTripExact: expandOkC },
+      ],
+    },
+    qrMutation: {
+      qrA_to_B: { decodedOk: decB.ok, urlMatch: decB.url === shortB, expandedMatch: decB.ok && shortener.expand(decB.url) === fullUrlB, rsFixed: decB.fixedCount },
+      qrB_to_C: { decodedOk: decQrC.ok, urlMatch: decQrC.url === shortC, expandedMatch: decQrC.ok && shortener.expand(decQrC.url) === fullUrlC, rsFixed: decQrC.fixedCount },
+    },
+    eccSweep,
+    cropOffsetStress,
+    layerScale,
+    msTotal: +(performance.now() - t0).toFixed(2),
+  };
+};
+</script></body></html>

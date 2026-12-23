@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Suite D — Stress</title></head>
+<body style="margin:0;">
+<iframe id="fd" src="/frame_d.html" style="border:0;display:block;width:20rem;height:20rem;"></iframe>
+<script>
+// Test sub-pixel em/rem step resolution and font-size/zoom fidelity on iframe innerWidth.
+// Input: { rootFontSizePx, cssZoom, stepEm, stepsCount }. Output: Promise<metrics>.
+window.runStressStep = async function ({ rootFontSizePx = 16, cssZoom = 1, stepEm = 0.0625, stepsCount = 20 }) {
+  document.documentElement.style.fontSize = rootFontSizePx + "px";
+  document.body.style.zoom = String(cssZoom);
+  const f = document.getElementById("fd");
+  const baseEm = 20;
+  let exactCount = 0;
+  let maxErrPx = 0;
+  let distinctObserved = new Set();
+  let firstFail = null;
+
+  for (let i = 0; i < stepsCount; i++) {
+    const targetEm = baseEm + i * stepEm;
+    const expectedPx = targetEm * rootFontSizePx;
+    f.style.width = targetEm + "rem";
+    await new Promise(r => requestAnimationFrame(r));
+    const gotW = f.contentWindow.innerWidth;
+    const rectW = f.getBoundingClientRect().width;
+    distinctObserved.add(gotW);
+    const err = Math.abs(gotW - expectedPx);
+    if (err > maxErrPx) maxErrPx = err;
+    if (err < 0.001) exactCount++;
+    else if (!firstFail) firstFail = { i, targetEm: +targetEm.toFixed(5), expectedPx: +expectedPx.toFixed(4), gotInnerW: gotW, rectW: +rectW.toFixed(4) };
+  }
+  document.body.style.zoom = "1";
+  document.documentElement.style.fontSize = "16px";
+  return {
+    rootFontSizePx, cssZoom, stepEm, stepsCount,
+    dpr: window.devicePixelRatio,
+    viewport: [window.innerWidth, window.innerHeight],
+    exactCount,
+    distinctObserved: distinctObserved.size,
+    losslessDistinct: distinctObserved.size === stepsCount,
+    maxErrPx: +maxErrPx.toFixed(4),
+    firstFail,
+  };
+};
+
+// Test rapid resize storm (synchronous burst vs rAF-paced).
+// Input: { count, mode: "sync"|"raf" }. Output: Promise<metrics>.
+window.runResizeStorm = async function ({ count = 100, mode = "sync" }) {
+  const f = document.getElementById("fd");
+  f.contentWindow.__events = [];
+  if (mode === "sync") {
+    for (let i = 1; i <= count; i++) {
+      f.style.width = (200 + i) + "px";
+      void f.offsetWidth; // force layout
+    }
+    await new Promise(r => setTimeout(r, 100));
+  } else {
+    for (let i = 1; i <= count; i++) {
+      f.style.width = (200 + i) + "px";
+      await new Promise(r => requestAnimationFrame(r));
+    }
+    await new Promise(r => setTimeout(r, 50));
+  }
+  const evs = f.contentWindow.__events;
+  return {
+    mode, sent: count, receivedEvents: evs.length,
+    dropped: count - evs.length,
+    lastW: evs.length ? evs[evs.length - 1].w : null,
+    expectedLastW: 200 + count,
+  };
+};
+</script></body></html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sharedWith</title>
+<style>
+html,body{margin:0;height:100%;background:transparent;font-family:system-ui,sans-serif}
+#panel{display:none;position:fixed;left:50%;bottom:18px;transform:translateX(-50%);
+background:#102033;color:#eef6ff;border:1px solid #7eb6e0;border-radius:12px;padding:12px 14px;
+min-width:240px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#panel.open{display:block}
+#panel h2{margin:0 0 8px;font-size:14px}
+#panel p{margin:0 0 10px;font-size:12px;color:#b9d4ea}
+button{margin:0 6px 0 0;padding:8px 10px;border:0;border-radius:8px;font-weight:700;cursor:pointer}
+#choice{margin-top:8px;font-size:12px;min-height:16px}
+</style>
+</head>
+<body>
+<div id="panel">
+  <h2>sharedWith</h2>
+  <p>Memory swarm stays with its owner. Choose how this touch is held.</p>
+  <button type="button" data-opt="for-me">for me</button>
+  <button type="button" data-opt="with-them">with them</button>
+  <button type="button" data-opt="for-them">for them</button>
+  <div id="choice"></div>
+</div>
+<script src="wires.js"></script>
+<script>
+"use strict";
+// sharedWith layer between exteriors and interiors.
+// Touching an interactive object opens three options: for me, with them, for them.
+// The personal memory swarm is not stored here. Other teams extend through one
+// text field, data-qos-ext, the quantOS URL payload in ht-type segments.
+
+var panel = document.getElementById("panel");
+var choice = document.getElementById("choice");
+
+// openShared shows the three swarm options for one touched object id.
+// Input: objectId string, length >= 1.
+// Output: none. Panel becomes visible.
+function openShared(objectId) {
+  panel.classList.add("open");
+  panel.dataset.object = objectId;
+  choice.textContent = "";
+  window.__shared = { open: true, objectId: objectId, choice: "" };
+}
+
+// closeShared hides the panel.
+// Input: none. Output: none.
+function closeShared() {
+  panel.classList.remove("open");
+  window.__shared = { open: false, objectId: "", choice: "" };
+}
+
+// pick records one of the three option ids.
+// Input: opt in {"for-me","with-them","for-them"}.
+// Output: none. choice text updates. Swarm content is not written.
+function pick(opt) {
+  var params = QosWires.readParcelParams(parent.document || document);
+  choice.textContent = opt + (params.ext ? " · ext " + params.ext.slice(0, 24) : "");
+  window.__shared = { open: true, objectId: panel.dataset.object || "", choice: opt, ext: params.ext };
+}
+
+panel.addEventListener("click", function (ev) {
+  var opt = ev.target && ev.target.getAttribute("data-opt");
+  if (opt) pick(opt);
+});
+
+window.QosShared = { openShared: openShared, closeShared: closeShared, pick: pick };
+
+// Size channel: parent may size this frame; read integer inner size only.
+addEventListener("resize", function () {
+  window.__sharedFrame = QosWires.readInnerSize();
+});
+</script>
+</body>
+</html>

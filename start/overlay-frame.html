@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Overlay assets</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;pointer-events:none;
+font-family:system-ui,sans-serif}
+.mark{position:absolute;transform:translate(-50%,-50%);background:rgba(255,255,255,.92);
+border:1px solid #c9ccd1;border-radius:8px;padding:4px 8px;font:700 12px system-ui;color:#1d2126}
+</style>
+</head>
+<body>
+<div class="mark" id="road">ROAD</div>
+<div class="mark" id="asset">ASSET</div>
+<script src="wires.js"></script>
+<script>
+"use strict";
+// Overlay frame: labels sit above the world frames at visual size.
+// The overlay iframe itself stays at viewport size. It reads the first world
+// frame's integer width/height, which is the down-channel signal.
+
+// worldSignal reads the first street or room iframe size on the parent page.
+// Input: none. Output: decodeSize result, or default start position.
+function worldSignal() {
+  try {
+    var fr = parent.document.querySelector("#stage iframe");
+    if (fr) return QosWires.decodeSize(fr.clientWidth, fr.clientHeight);
+  } catch (e) {}
+  return { ok: false, x: 50, y: 80 };
+}
+
+// placeLabels projects two overlay marks from the decoded world position.
+// Input: none. Output: none. Positions use this overlay's visual innerWidth/innerHeight.
+function placeLabels() {
+  var sig = worldSignal();
+  if (!sig.ok) sig = { x: 50, y: 80 };
+  var road = document.getElementById("road");
+  var asset = document.getElementById("asset");
+  var box = { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  try {
+    var slot = parent.document.querySelector("#stage .frame-slot");
+    if (slot) box = slot.getBoundingClientRect();
+  } catch (e) {}
+  road.style.left = (box.left + box.width * 0.5) + "px";
+  road.style.top = (box.top + box.height * 0.22) + "px";
+  asset.style.left = (box.left + box.width * (sig.x / 100)) + "px";
+  asset.style.top = (box.top + box.height * ((sig.y + 33) / 216) - 22) + "px";
+  window.__overlay = { sig: sig, frame: QosWires.readInnerSize() };
+}
+
+addEventListener("resize", placeLabels);
+setInterval(placeLabels, 50);
+placeLabels();
+</script>
+</body>
+</html>

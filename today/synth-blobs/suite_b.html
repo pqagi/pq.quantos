@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Suite B — em/rem Channel</title>
+<style>
+  html { font-size: 16px; font-family: monospace; }
+  body { margin: 0; font-size: 1rem; }
+  .ring { display: flex; flex-wrap: wrap; align-items: flex-start; }
+  .blob-seg { display: inline-block; height: 1em; font-size: 1em; }
+  iframe { border: 0; display: block; }
+</style>
+<script src="/core.js"></script>
+</head><body>
+<div id="ring1" class="ring"></div>
+<iframe id="f-perturbed" src="/frame_b.html?role=perturbed"></iframe>
+<div id="ring2" class="ring"></div>
+<iframe id="f-clean" src="/frame_b.html?role=clean"></iframe>
+<iframe id="f-return" src="/frame_b.html?role=return"></iframe>
+<script>
+// Run Suite B: N blob containers around Iframe 1 (perturbed = base + env + sig) and Iframe 2 (clean = base + sig).
+// Channel back: Iframe 2 resizes #f-return in rem; controller reads #f-return.contentWindow.innerWidth/innerHeight.
+// Input: { seed, enc, count, envDxEm, envDyEm, sigDxEm, sigDyEm }.
+// Output: Promise<metrics object>.
+window.runSuiteB = async function ({ seed, enc, count, envDxEm = 7, envDyEm = 5, sigDxEm = 13, sigDyEm = 9 }) {
+  const t0 = performance.now();
+  const seriesRule = { seriesId: "S1", enc, branchFactor: 4, fontUnitPx: 16 };
+  const ring1 = document.getElementById("ring1");
+  const ring2 = document.getElementById("ring2");
+  ring1.innerHTML = "";
+  ring2.innerHTML = "";
+
+  // Populate N surrounding blob containers in both rings
+  const frag1 = document.createDocumentFragment();
+  const frag2 = document.createDocumentFragment();
+  let sumPerturb = 0;
+  for (let i = 0; i < count; i++) {
+    const b = SynthCore.makeBlob(seed, i, enc, seriesRule);
+    sumPerturb += b.perturb;
+    const d1 = document.createElement("span");
+    d1.className = "blob-seg";
+    d1.style.width = (b.perturb * 0.0625) + "em";
+    d1.dataset.b = b.encoded.slice(0, 8);
+    frag1.appendChild(d1);
+
+    const d2 = document.createElement("span");
+    d2.className = "blob-seg";
+    d2.style.width = (b.perturb * 0.0625) + "em";
+    d2.dataset.b = b.encoded.slice(0, 8);
+    frag2.appendChild(d2);
+  }
+  ring1.appendChild(frag1);
+  ring2.appendChild(frag2);
+
+  const f1 = document.getElementById("f-perturbed");
+  const f2 = document.getElementById("f-clean");
+  const fRet = document.getElementById("f-return");
+
+  const baseEm = 20; // 320px at 16px root font-size
+  const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+  // Iframe 1 carries environment perturbation + signal
+  const w1Em = baseEm + envDxEm + sigDxEm;
+  const h1Em = baseEm + envDyEm + sigDyEm;
+  f1.style.width = w1Em + "em";
+  f1.style.height = h1Em + "em";
+
+  // Wait two animation frames for layout + resize propagation
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  const r1W = f1.contentWindow.innerWidth;
+  const r1H = f1.contentWindow.innerHeight;
+
+  // Differential cancellation: Iframe 2 subtracts measured environment baseline (envDxEm, envDyEm)
+  const w2Rem = (r1W / rootPx) - envDxEm;
+  const h2Rem = (r1H / rootPx) - envDyEm;
+  f2.style.width = w2Rem + "rem";
+  f2.style.height = h2Rem + "rem";
+
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  const r2W = f2.contentWindow.innerWidth;
+  const r2H = f2.contentWindow.innerHeight;
+
+  // Wait for channel-back iframe resize
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const retW = fRet.contentWindow.innerWidth;
+  const retH = fRet.contentWindow.innerHeight;
+
+  const exp1W = Math.round(w1Em * rootPx);
+  const exp1H = Math.round(h1Em * rootPx);
+  const exp2W = Math.round((baseEm + sigDxEm) * rootPx);
+  const exp2H = Math.round((baseEm + sigDyEm) * rootPx);
+
+  const recoveredSigX = (r2W / rootPx) - baseEm;
+  const recoveredSigY = (r2H / rootPx) - baseEm;
+  const returnSigX = (retW / rootPx) - baseEm;
+  const returnSigY = (retH / rootPx) - baseEm;
+
+  return {
+    seed, enc, count, rootPx,
+    exp1: [exp1W, exp1H], got1: [r1W, r1H], f1Exact: r1W === exp1W && r1H === exp1H,
+    exp2: [exp2W, exp2H], got2: [r2W, r2H], f2CleanExact: r2W === exp2W && r2H === exp2H,
+    retGot: [retW, retH], channelBackExact: retW === exp2W && retH === exp2H,
+    recoveredSig: [recoveredSigX, recoveredSigY],
+    returnSig: [returnSigX, returnSigY],
+    msTotal: +(performance.now() - t0).toFixed(2),
+  };
+};
+</script></body></html>

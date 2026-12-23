@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Suite C — Nesting Depth</title></head>
+<body style="margin:0;">
+<div id="mount"></div>
+<iframe id="ret" style="border:0;display:block;width:1rem;height:1rem;"></iframe>
+<script>
+// Test iframe nesting depth up to maxDepth. Input: { maxDepth, enc, sigWEm, sigHEm, sameUrl }. Output: Promise<metrics>.
+window.runSuiteC = async function ({ maxDepth, enc = "base62", sigWEm = 25, sigHEm = 19, sameUrl = false }) {
+  const t0 = performance.now();
+  const mount = document.getElementById("mount");
+  mount.innerHTML = "";
+  const root = document.createElement("iframe");
+  root.id = "root-frame";
+  root.style.cssText = "border:0;display:block;";
+  root.style.width = sigWEm + "rem";
+  root.style.height = sigHEm + "rem";
+
+  const ret = document.getElementById("ret");
+  ret.style.width = "1rem";
+  ret.style.height = "1rem";
+  mount.appendChild(root);
+
+  const src = sameUrl ? "/frame_c.html?sameUrl=1&max=" + maxDepth : `/frame_c.html?d=1&max=${maxDepth}&enc=${enc}&run=${t0}`;
+  root.src = src;
+
+  let deepest = 0;
+  let leafInfo = null;
+  const deadline = performance.now() + 4500;
+  while (performance.now() < deadline) {
+    let cur = root.contentWindow;
+    let d = 0;
+    let last = null;
+    try {
+      while (cur && cur.__info) {
+        d++;
+        last = cur.__info;
+        if (d >= maxDepth && last.leafEv === 1) break;
+        const nextEl = cur.document.getElementById("child");
+        if (!nextEl || !nextEl.contentWindow || !nextEl.contentWindow.__info) break;
+        cur = nextEl.contentWindow;
+      }
+    } catch {}
+    deepest = Math.max(deepest, d);
+    leafInfo = last;
+    if (d >= maxDepth && last && last.leafEv === 1) break;
+    await new Promise(r => setTimeout(r, 25));
+  }
+
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const expW = sigWEm * 16;
+  const expH = sigHEm * 16;
+  const retW = ret.contentWindow ? ret.contentWindow.innerWidth : 0;
+  const retH = ret.contentWindow ? ret.contentWindow.innerHeight : 0;
+
+  return {
+    maxDepth, enc, sameUrl,
+    deepestReached: deepest,
+    reachedTarget: deepest === maxDepth,
+    leafW: leafInfo ? leafInfo.w : 0,
+    leafH: leafInfo ? leafInfo.h : 0,
+    downExact: !!leafInfo && leafInfo.w === expW && leafInfo.h === expH,
+    leafEventFired: !!leafInfo && leafInfo.leafEv === 1,
+    retW, retH,
+    channelBackExact: retW === expW && retH === expH,
+    msTotal: +(performance.now() - t0).toFixed(2),
+  };
+};
+</script></body></html>
