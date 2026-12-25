@@ -24,6 +24,7 @@ If any `ht` field value contains `data-qos="blob"`, `adapter/adapter.go` returns
 - `today/world-within/` — world view within world view
 - `today/return-channel/` — nested view writes `#qos-ret` size
 - `today/synth-blobs/` — synthetic blob and image-matrix addressing
+- `today/engine-offload/` — engine offload test case (`index.html` loads `pq-engine.js`)
 - `start/` — exteriors / sharedWith / interiors wires
 
 ## Channels

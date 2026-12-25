@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>voice + music suite v3 · top · speaker/mic extend</title>
+<style>
+/* Dynamic page: width follows the available viewport width, height follows content. No scaling; vertical scrolling is fine. */
+html{font-size:16px}
+html,body{margin:0;background:#111}
+/* Screen bounds (25 Dec 2026): the main page never scrolls. Everything observed fits the viewport. */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{position:fixed;inset:0}
+#fit,#page{height:100%;overflow:hidden}
+#page{display:flex;flex-direction:column;padding:0.25em 0.35em 0.3em}
+#topbar{display:flex;align-items:center;gap:0.3em;flex:0 0 auto;min-height:1.9em}
+#sandwich{font-size:1em;padding:0.15em 0.45em;margin:0;line-height:1.1}
+#topbar .ttl{font-size:0.62em;color:#bbb;flex:1 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#micBtn{margin:0;font-size:0.62em;padding:0.25em 0.4em}
+#ctxRow{display:flex;align-items:center;gap:0.2em;flex:0 0 auto}
+#ctxRow button{margin:0;font-size:0.6em;padding:0.2em 0.45em}
+#ctxRow button.on{background:#3a3a1a;border-color:#dd8;color:#ffd}
+#ctxRow .per{font-size:0.5em;color:#888;margin-left:auto}
+#stage{flex:0 0 auto}
+#stage .encbox{padding:0.02em 0.2em}
+#stage .encbox .chars{max-height:2.3em;overflow:hidden}
+.line{font-size:0.56em;margin:0.08em 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#digestRow{margin-top:0.05em;flex:0 0 auto;flex-wrap:nowrap}
+#digestRow button{font-size:0.62em;padding:0.22em 0.35em;margin:0.05em}
+#digestOut{display:none}
+#glyphbar{margin-top:0;font-size:0.56em;flex:0 0 auto}
+#glyphbar .stack{width:1.6em;height:1.6em}
+#ctl{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center}
+#ctl button{font-size:0.58em;padding:0.22em 0.34em;margin:0.06em}
+#pread{font-size:0.5em}
+/* map layer and asset layer are separate */
+#mapwrap{position:relative;flex:1 1 auto;min-height:6em;margin-top:0.15em;border:1px solid #555;box-sizing:border-box;overflow:hidden;background:#0b0f0b}
+#mapwrap iframe#fmap{position:absolute;inset:0;width:100%;height:100%;border:0;background:#0b0f0b}
+#assetLayer{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+#mapGesture{position:absolute;inset:0;z-index:6;touch-action:none;background:transparent}
+#mapTag{position:absolute;left:3px;top:2px;z-index:7;font-size:0.5em;color:#9c9;pointer-events:none;background:rgba(0,0,0,.45);padding:0 3px}
+#assetTag{position:absolute;right:3px;top:2px;z-index:7;font-size:0.5em;color:#cc9;pointer-events:none;background:rgba(0,0,0,.45);padding:0 3px}
+.asset{position:absolute;pointer-events:auto;touch-action:none;transform-origin:center center;z-index:8;filter:drop-shadow(0 0 2px #ff0)}
+.asset.sel{outline:1px dashed #fd6;outline-offset:2px}
+.asset.stub{opacity:.55;outline:1px dotted #f88}
+.asset .role{position:absolute;left:0;right:0;bottom:-0.9em;font-size:0.5em;color:#fd6;text-align:center;white-space:nowrap}
+.asset iframe{display:block;width:100%;height:100%;border:1px solid #fff;background:#000;box-sizing:border-box;pointer-events:none;animation:none}
+#assetCtl{position:absolute;z-index:9;display:none;gap:2px;pointer-events:auto}
+#assetCtl.on{display:flex}
+#assetCtl button{margin:0;font-size:0.55em;padding:0.15em 0.35em}
+/* invisible panel control: transparent, only catches pointers while a long hold is moving an asset */
+#invisPanel{position:absolute;inset:0;z-index:12;display:none;background:transparent;touch-action:none}
+#invisPanel.on{display:block}
+#phaseLine{flex:0 0 auto;font-size:0.52em;color:#9cf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* sandwich log panel: hidden until opened, stays inside the screen, scrolls inside itself only */
+#logPanel{position:absolute;left:0.3em;right:0.3em;top:2.2em;bottom:0.3em;z-index:60;background:#0a0a0a;border:1px solid #777;display:none;flex-direction:column;padding:0.3em;box-sizing:border-box}
+#logPanel.open{display:flex}
+#logPanel .hd{display:flex;align-items:center;justify-content:space-between;font-size:0.7em}
+#logBox{flex:1 1 auto;height:auto;min-height:0;overflow:auto;resize:none}
+#dlg{position:fixed}
+#dlg .card{top:30%}
+#shortUrl{font-size:0.52em;color:#cfc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto}
+body{color:#ddd;font-family:monospace}
+#fit{position:relative;width:100%}
+#page{position:relative;width:100%;max-width:100%;min-height:0;background:#111;padding:0.45em 0.5em 0.6em;box-sizing:border-box}
+.sec{border-top:1px solid #444;margin-top:0.45em;padding-top:0.3em}
+.sec>b{font-size:0.82em}
+button{margin:0.15em;padding:0.38em 0.5em;background:#222;color:#ddd;border:1px solid #666;border-radius:0.4em;font-family:monospace;font-size:0.78em}
+#logBox{width:100%;height:4.6em;background:#000;color:#9c9;border:1px solid #444;font-family:monospace;font-size:0.62em;box-sizing:border-box}
+.line{font-size:0.68em;color:#9c9;margin:0.2em 0}
+#digestRow{display:flex;flex-wrap:wrap;align-items:center;gap:0.2em;margin-top:0.2em}
+#digestRow label{font-size:0.68em;color:#9c9}
+#b62in{flex:1 1 8em;min-width:6em;background:#000;color:#ddd;border:1px solid #666;font-family:monospace;font-size:0.72em;padding:0.25em}
+#digestOut{font-size:0.6em;color:#cfc;white-space:pre-wrap;word-break:break-all;margin:0.15em 0}
+/* encoding boxes: width follows available space, height follows wrapped rows. no fixed height. */
+.encbox{box-sizing:border-box;border:0.08em dotted #d0d0d0;border-radius:0.45em;height:auto;min-height:0;overflow:visible;
+  width:100%;max-width:100%;padding:0.08em 0.2em 0.12em;background:#161616;transform-origin:center center;
+  animation:segPush var(--pp,2.8s) ease-in-out infinite;animation-delay:var(--pd,0s)}
+.encbox .tag{font-size:0.48em;color:#888;line-height:1.1;letter-spacing:0.04em}
+.encbox .chars{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;line-height:1.15;column-gap:0.04em;row-gap:0.06em}
+.encbox .chars span{font-family:monospace;padding:0 0.02em}
+.rowmid{display:flex;align-items:stretch;justify-content:space-between;gap:0.2em;width:100%}
+.side{flex:0 1 16%;width:16%;min-width:0;align-self:stretch}
+.side .chars{flex-direction:row;justify-content:center}
+.grow{flex:1 1 auto;min-width:0}
+iframe.qos{display:block;width:100%;border:1px solid #fff;border-radius:0;background:#000;box-sizing:border-box;
+  animation:none;transition:none}
+#f1{height:auto;min-height:0}
+.tools{display:flex;flex-wrap:wrap;align-items:center}
+#pread{font-size:0.58em;color:#aaa;margin-left:0.3em}
+.stack{position:relative;display:inline-block;width:2.1em;height:2.1em;vertical-align:middle}
+.glyph{position:absolute;width:1.55em;height:1.55em;border:0.08em dotted #ccc;border-radius:0.4em;background:#1c1c1c;color:#eee;
+  display:flex;align-items:center;justify-content:center;font-family:inherit;font-size:0.72em;box-sizing:border-box;
+  touch-action:none;user-select:none}
+.glyph.under{background:#2a2a2a;color:#888}
+#glyphbar{display:flex;align-items:center;gap:0.4em;margin-top:0.15em;font-size:0.68em;color:#9c9}
+#compiled{font-family:monospace}
+#ovl{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:30}
+.plus{position:absolute;pointer-events:auto;width:1.15em;height:1.15em;border:1px dotted #ddd;background:#222;border-radius:50%;
+  font-family:monospace;font-size:0.72em;line-height:1em;padding:0;text-align:center;color:#fff;margin:0}
+#dlg{position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.45);z-index:50;display:none}
+#dlg.open{display:block}
+#dlg .card{position:absolute;left:1.2em;right:1.2em;top:16em;background:#1a1a1a;color:#ddd;border:0.1em dotted #ddd;border-radius:0.8em;padding:0.6em 0.7em;box-sizing:border-box}
+#dlg h2{margin:0 0 0.25em;font-size:0.95em;font-weight:normal}
+#dlg .row{font-size:0.68em;line-height:1.25;margin:0.12em 0;word-break:break-all}
+#dlg .mono{font-family:monospace;font-size:0.55em;max-height:3.2em;overflow:hidden;color:#aaa}
+#dlg .opts{margin-top:0.4em;display:flex;flex-direction:column;gap:0.25em}
+#dlg button{text-align:left}
+#qos-ret{position:fixed;left:-100000000px;top:0;width:1000px;height:1000px;border:0;pointer-events:none;visibility:hidden}
+@keyframes segPush{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+
+/* compact game layout */
+#stage .encbox .chars{max-height:none}
+#glyphbar{display:none}
+#ctl, #page > div:has(> #jitBtn){display:flex;flex-wrap:wrap}
+.line#statS{display:none}
+
+
+#stage{font-size:0.8em}
+#stage .encbox .chars{line-height:1}
+
+#btnrow, #ctl, #ctl .tools{display:flex;flex-wrap:wrap;align-items:center;flex:0 0 auto}
+#btnrow button, #ctl button{font-size:0.56em;padding:0.2em 0.32em;margin:0.06em}
+#fmap{zoom:1}
+#periodText{white-space:normal;overflow:visible;text-overflow:clip;font-size:0.56em}
+
+/* readable layout: no zoom. digest, carrier, phase and controls packed into tight rows so the map keeps a strip. */
+#page{padding:0.2em 0.3em 0.2em}
+#digestRow{flex-wrap:nowrap;align-items:center}
+#digestRow label{white-space:nowrap}
+#b62in{min-width:4em;flex:1 1 4em}
+#shortUrl{display:inline;flex:0 1 auto;max-width:7.5em}
+#mapwrap{min-height:3.2em}
+#bottomrow{display:flex;flex-wrap:wrap;align-items:center;flex:0 0 auto}
+#bottomrow button{font-size:0.56em;padding:0.18em 0.3em;margin:0.05em}
+#phaseLine{font-size:0.5em}
+
+#bottomrow button{font-size:0.52em;padding:0.12em 0.26em;margin:0.04em}
+#bottomrow{margin-top:0}
+#phaseLine{line-height:1}
+#micStat{display:none}
+
+@font-face{font-family:'pqflux';src:local('pqflux-none')}
+#logBox{white-space:pre-wrap;word-break:break-all;overflow:auto}
+.flux{font-family:'pqflux',monospace;letter-spacing:0}
+#sweepBtn{margin:0;font-size:0.6em;padding:0.2em 0.45em}
+#depthLine{flex:0 0 auto;font-size:0.5em;color:#fc9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+<!-- [pq.head] --></head>
+<body>
+<div id="fit">
+<div id="page">
+<div id="topbar">
+  <button id="sandwich" aria-label="log" aria-expanded="false">☰</button>
+  <span class="ttl">GAME MODE · suite v3 · mic on top page</span>
+  <button id="micBtn">mic: OFF</button>
+</div>
+<div class="line" id="micStat">mic off · the mic exists only on this top page</div>
+<div id="ctxRow">
+  <button data-ctx="me">For me</button><button data-ctx="with">With Them</button><button data-ctx="to">To Them</button>
+  <button id="sweepBtn">▶ auto sweep</button>
+  <span class="per" id="perRead"></span>
+</div>
+<div id="stage">
+  <div class="encbox" data-nest="stage" data-enc="bin" style="--pp:2.8s;--pd:0s"><div class="tag">binary</div><div class="chars" id="st-bin"></div></div>
+  <div class="encbox" data-nest="stage" data-enc="16" style="--pp:2.8s;--pd:-0.4s"><div class="tag">base16</div><div class="chars" id="st-t"></div></div>
+  <div class="encbox" data-nest="stage" data-enc="32" style="--pp:2.8s;--pd:-0.8s"><div class="tag">base32</div><div class="chars" id="st-l"></div></div>
+  <iframe class="qos" id="f1" title="iframe1" allow="autoplay"></iframe>
+  <div class="encbox" data-nest="stage" data-enc="32r" style="--pp:2.8s;--pd:-1.2s"><div class="tag">base32 rev</div><div class="chars" id="st-r"></div></div>
+  <div class="encbox" data-nest="stage" data-enc="62" style="--pp:2.8s;--pd:-1.6s"><div class="tag">base62</div><div class="chars" id="st-b"></div></div>
+  <div class="encbox" data-nest="stage" data-enc="64" style="--pp:2.8s;--pd:-2.0s"><div class="tag">base64</div><div class="chars" id="st-64"></div></div>
+</div>
+<div class="line" id="statS"></div>
+<div id="digestRow">
+  <label for="b62in">digest base62</label>
+  <input id="b62in" spellcheck="false" autocomplete="off">
+  <button id="digestBtn">digest base62</button>
+  <button id="digestPdfBtn">short digest url</button>
+  <span id="shortUrl"></span>
+</div>
+<div id="digestOut"></div>
+<div id="mapwrap">
+  <iframe id="fmap" title="map layer" data-layer="map"></iframe>
+  <div id="assetLayer" data-layer="asset"></div>
+  <div id="mapGesture" aria-label="map overlay"></div>
+  <div id="invisPanel" aria-hidden="true"></div>
+  <div id="assetCtl"><button id="aScale">scale → iframe</button><button id="aStub">stub</button><button id="aDlg">dialogue</button></div>
+  <div id="mapTag">MAP layer · picture</div>
+  <div id="assetTag">ASSET layer · overlays</div>
+</div>
+<div id="phaseLine"></div>
+<div id="depthLine"></div>
+<div id="glyphbar">
+  <div class="stack" data-stack="topg" id="topStack"></div>
+  <span>compiled glyphs <span id="compiled"></span></span>
+</div>
+<div id="bottomrow"><div id="btnrow" style="display:contents">
+  <button id="jitBtn">↻ jitter sample</button>
+  <button id="t1Btn">trigger 1.1 (550Hz)</button>
+  <button id="t2Btn">trigger 1.2 (660Hz)</button>
+  <button id="sampleBtn">sample once</button>
+  <button id="seqBtn">▶ run sequence · sample in between</button>
+</div>
+<div id="ctl" style="display:contents"><div class="tools" style="display:contents">
+  <button id="cCompile">compile</button>
+  <button id="cStack">stack ▸</button>
+  <button id="cPing">ping</button>
+  <button id="pEm">nudge em</button>
+  <button id="pRem">nudge rem</button>
+  <button id="pReduce">reduce</button>
+  <button id="pRead">read</button>
+  <span id="pread">range 0.8em · broadband</span>
+</div></div>
+<div id="logPanel" aria-hidden="true">
+  <div class="hd"><b>LOG · copy and send</b><button id="logClose">✕ close</button></div>
+  <textarea id="logBox" readonly></textarea>
+  <div><button id="copyLog">copy log</button></div>
+  <div class="line" id="periodText">Periodicity is based on the map and the For me, With Them, To Them context changing dimensions and attached mechanisms.</div>
+</div>
+<div id="ovl"></div>
+<div id="dlg">
+  <div class="card">
+    <h2 id="dlgtitle">asset</h2>
+    <div class="row" id="dlgfrom"></div>
+    <div class="row" id="dlgowner"></div>
+    <div class="row" id="dlgglyph"></div>
+    <div class="row">iframe payload: base64 HTML · <span id="dlglen"></span> chars</div>
+    <div class="row mono" id="dlgb64"></div>
+    <div class="opts">
+      <button id="dlgmake">▸ make new iframe · src base64</button>
+      <button id="dlgcancel">cancel</button>
+    </div>
+  </div>
+</div>
+</div>
+</div>
+<div id="qos-ret"></div>
+<script src="pq-engine.js"></script>
+<!-- [pq.footer] -->
+</body>
+</html>
