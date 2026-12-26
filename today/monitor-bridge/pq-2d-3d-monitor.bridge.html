@@ -30,6 +30,9 @@ const RULES = [
   ["#sandwich", [["width", "38px"], ["height", "38px"], ["border-radius", "50%"], ["font-size", "17px"], ["background", "rgba(10,12,16,.6)"], ["color", "#fff"], ["border", "1px solid rgba(255,255,255,.35)"]]],
   ["#urls", [["display", "none"], ["position", "fixed"], ["top", "50px"], ["left", "6px"], ["right", "6px"], ["z-index", "40"], ["background", "rgba(5,8,12,.92)"], ["border", "1px solid rgba(255,255,255,.35)"], ["border-radius", "10px"], ["padding", "8px"]]],
   ["#urls.open", [["display", "block"]]],
+  ["#urls textarea", [["display", "block"], ["width", "100%"], ["height", "96px"], ["resize", "none"], ["margin", "3px 0"], ["padding", "6px"], ["background", "#11151d"], ["color", "#cfe0ff"], ["border", "1px solid #33415c"], ["border-radius", "6px"], ["font", "10px ui-monospace,Menlo,monospace"]]],
+  ["#urls .urlsNote", [["font-size", "11px"], ["color", "#9cc7e9"], ["margin", "4px 0 2px"]]],
+  ["#urlsApply", [["margin-top", "4px"], ["padding", "4px 12px"], ["font-size", "12px"]]],
   ["#urls input", [["width", "100%"], ["margin", "3px 0"], ["padding", "7px"], ["font-size", "13px"], ["background", "#11151d"], ["color", "#cfe0ff"], ["border", "1px solid #33415c"], ["border-radius", "6px"]]],
   [".slot", [["position", "relative"], ["border-radius", "8px"], ["overflow", "hidden"], ["background", "#05070a"], ["display", "flex"], ["flex-direction", "column"], ["min-height", "0"]]],
   ["#splat", [["grid-area", "splat"], ["padding", "5vh 0"], ["margin-top", "6vh"]]],
@@ -339,15 +342,39 @@ function build() {
   root.appendChild(bar);
   const urls = el("div");
   urls.id = "urls";
-  const names = ["segments URL", "functions URL", "quotes URL"];
-  for (let left = names.length; left > 0; left--) {
-    const i = el("input");
-    i.placeholder = names[names.length - left];
-    if (names.length - left === 0) i.value = location.href;
-    urls.appendChild(i);
-  }
+  const mainNote = el("div", "urlsNote", "main frame · ht he bo fo");
+  mainNote.id = "mainNote";
+  const mainArea = el("textarea");
+  mainArea.id = "mainSegs";
+  mainArea.setAttribute("aria-label", "main frame src segments");
+  const mainApply = el("button", null, "apply");
+  mainApply.id = "urlsApply";
+  mainApply.type = "button";
+  const firstNote = el("div", "urlsNote", "first iframe URL");
+  firstNote.id = "firstNote";
+  const firstArea = el("textarea");
+  firstArea.id = "firstUrl";
+  const firstApply = el("button", null, "apply first iframe");
+  firstApply.id = "firstApply";
+  firstApply.type = "button";
+  firstArea.setAttribute("aria-label", "derived first iframe URL");
+  const dialogParts = [mainNote, mainArea, mainApply, firstNote, firstArea, firstApply];
+  for (let left = dialogParts.length; left > 0; left--) urls.appendChild(dialogParts[dialogParts.length - left]);
   root.appendChild(urls);
-  sandwich.onclick = () => urls.classList.toggle("open");
+  stopTouch(urls);
+  sandwich.onclick = () => {
+    const opening = urls.classList.contains("open") === false;
+    if (opening) fillSandwich(mainArea, mainNote, firstArea, firstNote);
+    urls.classList.toggle("open");
+  };
+  mainApply.onclick = (e) => {
+    e.stopPropagation();
+    applyMain(mainArea, mainNote);
+  };
+  firstApply.onclick = (e) => {
+    e.stopPropagation();
+    applyFirst(firstArea, firstNote);
+  };
 
   const splat = slot("splat", "OPTION 1 · SPLAT", "long-hold + drag to walk · double-tap monitor");
   splat.s.appendChild(el("div", "script", "Pick · Extend · Splats"));
@@ -1047,6 +1074,257 @@ function bridgeControl(host, kind, frameOf) {
   host.appendChild(btn);
   host.appendChild(box);
 }
+
+function quantosHref(href) {
+  return typeof href === "string" && href.indexOf("quantos.one/") >= 0 && href.indexOf("/ht") >= 0;
+}
+
+function mainHost() {
+  const carrier = carrierFrame();
+  if (carrier) return { kind: "carrier", frame: carrier, win: parent, doc: parent.document };
+  return { kind: "self", frame: null, win: window, doc: document };
+}
+
+const CARRIER_HEAD = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\"><link rel=\"icon\" href=\"data:,\"><title>Pick · Extend · Splats — 2D vs 3D monitor overlay</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}#pqCarry{position:fixed;left:0;top:0;width:100%;height:100%;border:0;display:block}</style>";
+
+function b62bytes(seg) {
+  let n = 0n;
+  for (let left = seg.length; left > 0; left--) {
+    const v = B62.indexOf(seg[seg.length - left]);
+    if (v < 0) throw new Error("segment");
+    n = n * 62n + BigInt(v);
+  }
+  let zeros = 0;
+  while (zeros < seg.length && seg[zeros] === "0") zeros++;
+  const bytes = [];
+  while (n > 0n) {
+    bytes.push(Number(n & 255n));
+    n >>= 8n;
+  }
+  bytes.reverse();
+  const all = new Uint8Array(zeros + bytes.length);
+  for (let left = bytes.length; left > 0; left--) all[zeros + bytes.length - left] = bytes[bytes.length - left];
+  return all;
+}
+
+async function gunzipBytes(bytes) {
+  const ds = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(ds).arrayBuffer());
+}
+
+function carrierFromBody(body) {
+  return "<!doctype html><html lang=\"en\"><head>" + CARRIER_HEAD + "</head><body>" + body + "</body></html>";
+}
+
+async function packedCarrier(href) {
+  const segs = splitUrl(href);
+  const obj = JSON.parse(b62decode(segs[2]));
+  if (!obj || typeof obj.pack !== "string") return null;
+  const inflated = await gunzipBytes(b62bytes(obj.pack));
+  const bodyObj = JSON.parse(new TextDecoder().decode(inflated));
+  const body = typeof bodyObj.body === "string" ? bodyObj.body : "";
+  return carrierFromBody(body);
+}
+
+function withLiveFirst(host, carrier) {
+  const frame = host.frame;
+  if (!frame) return carrier;
+  const live = framePayload(frame);
+  const found = firstIframeIn(carrier);
+  if (!found || found.doc == null || live === "" || live === found.doc) return carrier;
+  const a = carrier.indexOf("<iframe");
+  const b = tagEnd(carrier, a);
+  if (a < 0 || b < 0) return carrier;
+  const tag = carrier.slice(a, b);
+  const at = tag.indexOf(" srcdoc='");
+  if (at < 0) return carrier;
+  const start = at + " srcdoc='".length;
+  const end = tag.indexOf("'", start);
+  if (end < 0) return carrier;
+  const escaped = live.replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/</g, "&lt;");
+  const nextTag = tag.slice(0, start) + escaped + tag.slice(end);
+  return carrier.slice(0, a) + nextTag + carrier.slice(b);
+}
+
+async function mainSource(host) {
+  if (host.doc.pqMainDoc != null) return withLiveFirst(host, host.doc.pqMainDoc);
+  const href = host.win.location.href;
+  if (quantosHref(href)) {
+    const packed = await packedCarrier(href);
+    if (packed) return withLiveFirst(host, packed);
+    return withLiveFirst(host, docFromSegments(splitUrl(href)));
+  }
+  return "<!doctype html>" + host.doc.documentElement.outerHTML;
+}
+
+function mainSegments(host, source) {
+  return segmentsFromDoc(source);
+}
+
+function attrIn(tag, name) {
+  const marks = [name + '="', name + "='"];
+  for (let left = marks.length; left > 0; left--) {
+    const mark = marks[marks.length - left];
+    const at = tag.indexOf(" " + mark);
+    if (at < 0) continue;
+    const quote = mark[mark.length - 1];
+    const start = at + mark.length + 1;
+    const end = tag.indexOf(quote, start);
+    if (end < 0) return null;
+    return tag.slice(start, end);
+  }
+  return null;
+}
+
+function unescapeAttr(text) {
+  const box = document.createElement("textarea");
+  box.innerHTML = text;
+  return box.value;
+}
+
+function tagEnd(source, a) {
+  let quote = "";
+  for (let at = a; at < source.length; at++) {
+    const ch = source[at];
+    if (quote !== "") {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return at;
+    }
+  }
+  return -1;
+}
+
+function firstIframeIn(source) {
+  let i = 0;
+  while (i < source.length) {
+    const a = source.indexOf("<iframe", i);
+    if (a < 0) return null;
+    const b = tagEnd(source, a);
+    if (b < 0) return null;
+    const tag = source.slice(a, b);
+    const srcdoc = attrIn(tag, "srcdoc");
+    if (srcdoc != null) return { id: attrIn(tag, "id") || "", doc: unescapeAttr(srcdoc) };
+    const src = attrIn(tag, "src");
+    if (src != null) return { id: attrIn(tag, "id") || "", doc: null, src: unescapeAttr(src) };
+    i = b + 1;
+  }
+  return null;
+}
+
+function urlFromSegments(segs) {
+  let out = "https://quantos.one/";
+  for (let left = 4; left > 0; left--) out += SEG_KEYS[4 - left] + "_" + segs[4 - left] + "/";
+  return out + "base.html";
+}
+
+function heldSource(source) {
+  const a = source.indexOf("<textarea");
+  if (a < 0) return null;
+  const open = source.indexOf(">", a);
+  const close = source.indexOf("</textarea>", open);
+  if (open < 0 || close < 0) return null;
+  const tag = source.slice(a, open);
+  if (tag.indexOf("pqSrc") < 0) return null;
+  return unescapeAttr(source.slice(open + 1, close));
+}
+
+function deriveFirst(host, source) {
+  const held = heldSource(source);
+  if (held != null) {
+    return { id: "pqCarry", segs: segmentsFromDoc(held), doc: held, from: "main frame document" };
+  }
+  const found = firstIframeIn(source);
+  if (found && found.doc != null) {
+    const segs = segmentsFromDoc(found.doc);
+    return { id: found.id, segs: segs, doc: found.doc, from: "main frame document" };
+  }
+  const garage = document.getElementById("garage");
+  if (garage) {
+    const doc = framePayload(garage);
+    return { id: "garage", segs: segmentsFromDoc(doc), doc: doc, from: "garage segments" };
+  }
+  return null;
+}
+
+async function fillSandwich(mainArea, mainNote, firstArea, firstNote) {
+  const host = mainHost();
+  const source = await mainSource(host);
+  const segs = mainSegments(host, source);
+  mainArea.value = formatSegments(segs);
+  mainArea.pqSource = source;
+  mainArea.pqSegs = segs;
+  mainNote.textContent = "main frame · " + (host.kind === "carrier" ? "L1 carrier" : "top document") + " · ht he bo fo";
+  const first = deriveFirst(host, source);
+  if (first) {
+    firstArea.value = urlFromSegments(first.segs);
+    firstArea.pqSegs = first.segs;
+    firstArea.pqDoc = first.doc;
+    firstNote.textContent = "first iframe · " + first.id + " · derived from " + first.from;
+  } else {
+    firstArea.value = "";
+    firstNote.textContent = "first iframe · not present";
+  }
+}
+
+function replaceMain(host, doc) {
+  const win = host.win;
+  win.document.pqMainDoc = doc;
+  win.setTimeout(() => {
+    const parsed = new DOMParser().parseFromString(doc, "text/html");
+    const d = win.document;
+    d.replaceChild(d.adoptNode(parsed.documentElement), d.documentElement);
+  }, 0);
+}
+
+function applyMain(mainArea, mainNote) {
+  try {
+    const host = mainHost();
+    const segs = parseField(mainArea.value);
+    const same = sameSegments(segs, mainArea.pqSegs);
+    const doc = same ? mainArea.pqSource : docFromSegments(segs);
+    if (host.frame) {
+      if (same === false) {
+        replaceMain(host, doc);
+        return;
+      }
+    } else if (same === false) {
+      document.open();
+      document.write(doc);
+      document.close();
+      return;
+    }
+    mainArea.pqSource = doc;
+    mainArea.pqSegs = segs;
+    mainNote.textContent = "main frame · " + (host.kind === "carrier" ? "L1 carrier" : "top document") + (same ? " · unchanged" : " · applied");
+  } catch (err) {
+    mainNote.textContent = "main frame · segments not read";
+  }
+}
+
+function applyFirst(firstArea, firstNote) {
+  try {
+    const host = mainHost();
+    const segs = parseField(firstArea.value);
+    const same = sameSegments(segs, firstArea.pqSegs);
+    const doc = same && firstArea.pqDoc != null ? firstArea.pqDoc : docFromSegments(segs);
+    const frame = host.frame ? host.frame : document.getElementById("garage");
+    if (frame === null) throw new Error("frame");
+    if (same === false) {
+      frame.removeAttribute("src");
+      frame.srcdoc = doc;
+      frame.pqDoc = doc;
+    }
+    firstArea.pqDoc = doc;
+    firstArea.pqSegs = segs;
+    firstNote.textContent = "first iframe · " + (host.frame ? "pqCarry" : "garage") + (same ? " · unchanged" : " · applied");
+  } catch (err) {
+    firstNote.textContent = "first iframe · segments not read";
+  }
+}
+
 
 build();
 </script>
