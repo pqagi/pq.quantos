@@ -75,7 +75,8 @@ const RULES = [
   [".bridgeBox textarea", [["display", "block"], ["width", "100%"], ["height", "110px"], ["resize", "none"], ["background", "#11151d"], ["color", "#cfe0ff"], ["border", "1px solid #33415c"], ["border-radius", "6px"], ["padding", "6px"], ["font", "10px ui-monospace,Menlo,monospace"], ["overflow", "auto"], ["word-break", "break-all"]]],
   [".bridgeBox.overlay textarea", [["height", "150px"]]],
   ["#pop.closing .bridge.overlay, #pop.closing .bridgeBox.overlay", [["display", "none"]]],
-  [".bridgeApply", [["margin-top", "4px"], ["padding", "4px 12px"], ["font-size", "12px"]]]
+  [".bridgeApply", [["margin-top", "4px"], ["padding", "4px 12px"], ["font-size", "12px"]]],
+  [".bridgeTargets", [["display", "block"], ["width", "100%"], ["margin", "0 0 4px"], ["background", "#11151d"], ["color", "#cfe0ff"], ["border", "1px solid #33415c"], ["border-radius", "6px"], ["padding", "3px"], ["font", "11px system-ui,sans-serif"]]]
 ];
 
 function cssFrom(rules) {
@@ -770,7 +771,8 @@ function innerOf(doc, tag) {
   const a = doc.indexOf("<" + tag);
   if (a < 0) return "";
   const start = doc.indexOf(">", a) + 1;
-  const end = doc.lastIndexOf("</" + tag + ">");
+  const close = "</" + tag + ">";
+  const end = tag === "head" ? doc.indexOf(close, start) : doc.lastIndexOf(close);
   if (start === 0 || end < start) return "";
   return doc.slice(start, end);
 }
@@ -891,6 +893,94 @@ function stopTouch(node) {
   for (let left = evs.length; left > 0; left--) node.addEventListener(evs[evs.length - left], (e) => e.stopPropagation());
 }
 
+const LEVEL_TARGETS = [
+  ["carrier", "L1 · carrier"],
+  ["garage", "L2 · garage"],
+  ["game2d", "L2 · game"],
+  ["chan", "L2 · chan"],
+  ["chan2", "L2 · chan2"],
+  ["pre-gate", "L2 · pre-gate"],
+  ["pre-bridge", "L2 · pre-bridge"],
+  ["pre-hall", "L2 · pre-hall"],
+  ["pre-tv", "L2 · pre-tv"],
+  ["pre-game", "L2 · pre-game"],
+  ["overlay", "L2 · overlay"]
+];
+
+function carrierFrame() {
+  try {
+    const host = frameElement;
+    if (host && host.id === "pqCarry") return host;
+    if (parent !== window) {
+      const found = parent.document.getElementById("pqCarry");
+      if (found && found.tagName === "IFRAME") return found;
+    }
+  } catch (err) {
+    return null;
+  }
+  return null;
+}
+
+function levelFrame(id) {
+  if (id === "carrier") return carrierFrame();
+  if (id === "overlay") return state.open ? state.open.frame : null;
+  return document.getElementById(id);
+}
+
+function defaultTarget(kind) {
+  if (kind === "game") return "game2d";
+  if (kind === "overlay") return "overlay";
+  return "garage";
+}
+
+function fillTargets(pick, chosen) {
+  pick.textContent = "";
+  const carrier = carrierFrame();
+  for (let left = LEVEL_TARGETS.length; left > 0; left--) {
+    const row = LEVEL_TARGETS[LEVEL_TARGETS.length - left];
+    const id = row[0];
+    const opt = document.createElement("option");
+    opt.value = id;
+    if (id === "carrier" && carrier === null) {
+      opt.value = "";
+      opt.textContent = "L1 · carrier not present";
+      opt.disabled = true;
+    } else if (id === "overlay" && levelFrame("overlay") === null) {
+      opt.textContent = "L2 · overlay not open";
+      opt.disabled = true;
+    } else {
+      opt.textContent = row[1];
+    }
+    if (id === chosen && opt.disabled === false) opt.selected = true;
+    pick.appendChild(opt);
+  }
+}
+
+function showTarget(box, area, note, kind, id) {
+  const frame = levelFrame(id);
+  if (frame) {
+    const source = framePayload(frame);
+    box.pqSource = source;
+    box.pqSegs = segmentsFromDoc(source);
+    area.value = formatSegments(box.pqSegs);
+    note.textContent = kind + " · " + id + " · ht he bo fo";
+  } else {
+    box.pqSource = null;
+    box.pqSegs = null;
+    area.value = "";
+    note.textContent = kind + " · " + id + " · not present";
+  }
+}
+
+function sameSegments(a, b) {
+  if (a == null || b == null) return false;
+  let same = true;
+  for (let left = 4; left > 0; left--) {
+    if (a[4 - left] !== b[4 - left]) same = false;
+  }
+  return same;
+}
+
 function bridgeControl(host, kind, frameOf) {
   const btn = el("button", "bridge " + kind, "🌉");
   btn.type = "button";
@@ -899,25 +989,36 @@ function bridgeControl(host, kind, frameOf) {
   const box = el("div", "bridgeBox " + kind);
   box.dataset.bridge = kind;
   const note = el("div", "bridgeNote", kind + " · ht he bo fo");
+  const pick = el("select", "bridgeTargets");
+  pick.size = 4;
+  pick.setAttribute("aria-label", kind + " level target");
   const area = el("textarea");
   area.spellcheck = false;
   area.setAttribute("aria-label", kind + " payload segments");
   const apply = el("button", "bridgeApply", "apply");
   apply.type = "button";
   box.appendChild(note);
+  box.appendChild(pick);
   box.appendChild(area);
   box.appendChild(apply);
   stopTouch(btn);
   stopTouch(box);
+  pick.onchange = (e) => {
+    e.stopPropagation();
+    const id = pick.value;
+    box.dataset.target = id;
+    showTarget(box, area, note, kind, id);
+  };
   btn.onclick = (e) => {
     e.stopPropagation();
     const opening = box.classList.contains("open") === false;
     const boxes = document.querySelectorAll(".bridgeBox.open");
     for (let left = boxes.length; left > 0; left--) boxes[boxes.length - left].classList.remove("open");
     if (opening) {
-      const frame = frameOf();
-      if (frame) area.value = formatSegments(segmentsFromDoc(framePayload(frame)));
-      note.textContent = kind + " · ht he bo fo";
+      const chosen = defaultTarget(kind);
+      box.dataset.target = chosen;
+      fillTargets(pick, chosen);
+      showTarget(box, area, note, kind, chosen);
       box.classList.add("open");
     }
   };
@@ -925,15 +1026,19 @@ function bridgeControl(host, kind, frameOf) {
     e.stopPropagation();
     try {
       const segs = parseField(area.value);
-      const doc = docFromSegments(segs);
-      const frame = frameOf();
+      const id = pick.value || box.dataset.target || defaultTarget(kind);
+      const doc = sameSegments(segs, box.pqSegs) ? box.pqSource : docFromSegments(segs);
+      const frame = levelFrame(id);
       if (frame === null) throw new Error("frame");
       frame.removeAttribute("src");
       frame.srcdoc = doc;
       frame.pqDoc = doc;
+      box.pqSource = doc;
+      box.pqSegs = segs;
       area.value = formatSegments(segs);
-      note.textContent = kind + " · applied";
+      note.textContent = kind + " · " + id + " · applied";
       box.dataset.applied = "1";
+      box.dataset.target = id;
     } catch (err) {
       note.textContent = kind + " · segments not read";
       box.dataset.applied = "0";
