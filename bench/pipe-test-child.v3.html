@@ -1,0 +1,74 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>pipe child v3</title>
+<link rel="stylesheet" href="https://pqagi.github.io/pq.ontograph/style.css"></head>
+<body style="margin:0;padding:6px;font-family:ui-monospace,Menlo,Consolas,monospace">
+<div id="c-head" style="font-size:13px;color:#9ad8ff">frame - own log (v3)</div>
+<div id="c-log" style="white-space:pre-wrap;font-size:12.5px;line-height:1.55;margin-top:2px">waiting</div>
+<script>
+'use strict';
+var STYLES = ['solid','dotted','dashed','double','groove','ridge'];
+var REST = 'ridge|ridge|ridge|ridge';
+var logEl = document.getElementById('c-log');
+function log(s) { if (logEl.textContent === 'waiting') logEl.textContent = s; else logEl.textContent += '\n' + s; }
+var fe = window.frameElement;
+if (!fe) { log('frameElement NULL - cannot read the channel'); }
+else {
+  /* border-style channel - multi-message */
+  var lastTuple = '', restPolls = 0, armed = false, bytes = [], expect = -1, states = 0;
+  /* radius channel - multi-message */
+  var rLast = '', rRestPolls = 0, rArmed = false, rBytes = [], rExpect = -1, rStates = 0;
+  function radii(c) {
+    var out = [];
+    [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius].forEach(function (s) {
+      s.split(' ').forEach(function (p) { out.push(parseInt(p, 10) || 0); });
+    });
+    return out;
+  }
+  setInterval(function () {
+    var c = getComputedStyle(fe);
+    /* --- style channel --- */
+    var tuple = [c.borderTopStyle, c.borderRightStyle, c.borderBottomStyle, c.borderLeftStyle].join('|');
+    if (!armed) {
+      if (tuple === REST) { restPolls++; if (restPolls >= 4) { armed = true; log('STYLE armed'); } }
+      else restPolls = 0;
+      lastTuple = tuple;
+    } else if (tuple !== lastTuple) {
+      lastTuple = tuple; states++;
+      if (tuple !== REST) {
+        var digits = [c.borderTopStyle, c.borderRightStyle, c.borderBottomStyle, c.borderLeftStyle].map(function (s) { return STYLES.indexOf(s); });
+        var v = digits.some(function (d) { return d < 0; }) ? -1 : digits[0] * 216 + digits[1] * 36 + digits[2] * 6 + digits[3];
+        if (v >= 0 && v <= 255) {
+          if (expect < 0) { expect = v; log('STYLE LENGTH = ' + v); }
+          else {
+            bytes.push(v);
+            if (bytes.length >= expect) {
+              log('STYLE RECEIVED: ' + bytes.map(function (b) { return String.fromCharCode(b); }).join('') + '  [' + states + ' states]');
+              armed = false; restPolls = 0; bytes = []; expect = -1; states = 0;
+            }
+          }
+        }
+      }
+    }
+    /* --- radius channel --- */
+    var r = radii(c), rKey = r.join(',');
+    if (!rArmed) {
+      if (r.every(function (n) { return n === 0; })) { rRestPolls++; if (rRestPolls >= 4) { rArmed = true; log('RADIUS armed'); } }
+      else rRestPolls = 0;
+      rLast = rKey;
+    } else if (rKey !== rLast) {
+      rLast = rKey; rStates++;
+      if (r.some(function (n) { return n === 99; })) { /* separator */ }
+      else if (rExpect < 0) {
+        rExpect = r[0] * 16 + r[1];
+        log('RADIUS LENGTH = ' + rExpect);
+      } else {
+        for (var i = 0; i < 8; i += 2) rBytes.push(r[i] * 16 + r[i + 1]);
+        if (rBytes.length >= rExpect) {
+          rBytes = rBytes.slice(0, rExpect);
+          log('RADIUS RECEIVED: ' + rBytes.map(function (b) { return String.fromCharCode(b); }).join('') + '  [' + rStates + ' states]');
+          rArmed = false; rRestPolls = 0; rBytes = []; rExpect = -1; rStates = 0;
+        }
+      }
+    }
+  }, 25);
+}
+</script></body></html>
