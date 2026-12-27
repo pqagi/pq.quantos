@@ -1,31 +1,23 @@
 /* bench-spawn.js — offloaded QuantOS segment asset.
    Spawns the bench frame structure and exposes the API agents work through.
-   The QuantOS URL stays short: FO only includes this file and calls mount().
-   Signal channels are unique frequencies in the quiet band above speech,
-   far apart, so environmental noise does not sit on them:
-   START 5000 Hz, DONE 7500 Hz, COMPLETE 10000 Hz. The arm-confirmation
-   beep (3000 Hz) is not a channel and is never classified.
-   The sequence is closed-loop: an iteration starts only after the top
-   page reports it heard the previous step's tone. */
+   The QuantOS URL stays short: FO only includes this file and calls mount(). */
 
 // Builds one speaker document: silent until a physical tap inside its own
-// frame arms its audio context; from then on beep(freq, dur) is programmable
-// on any channel.
-function qbenchSpeaker(name) {
+// frame arms its audio context; from then on beep(freq) is programmable.
+function qbenchSpeaker(freq, name) {
   return '<!DOCTYPE html><html><body style="margin:0">'
     + '<button id="arm" style="width:100%;height:58px;font-size:15px;background:#7a2e0e;color:#fff;border:0">'
-    + 'TAP TO ARM - ' + name + ' speaker</button>'
+    + 'TAP TO ARM - ' + name + ' (' + freq + ' Hz)</button>'
     + '<script>var ctx=null; window.armed=false;'
     + 'document.getElementById("arm").onclick=function(){ ctx=new (window.AudioContext||window.webkitAudioContext)(); ctx.resume(); window.armed=true;'
-    + ' var b=document.getElementById("arm"); b.textContent="ARMED - ' + name + ' speaker"; b.style.background="#14532d"; window.beep(3000,0.25); };'
-    + 'window.beep=function(freq,dur){ if(!ctx) return; var o=ctx.createOscillator(),g=ctx.createGain(); o.frequency.value=freq; g.gain.value=0.15; o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime+dur); };'
+    + ' var b=document.getElementById("arm"); b.textContent="ARMED - ' + name + ' (' + freq + ' Hz)"; b.style.background="#14532d"; window.beep(0.25); };'
+    + 'window.beep=function(dur){ if(!ctx) return; var o=ctx.createOscillator(),g=ctx.createGain(); o.frequency.value=' + freq + '; g.gain.value=0.15; o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime+dur); };'
     + '<\/script></body></html>';
 }
 
 // Builds the runner document: two persistent speakers + one worker frame
 // that respawns per dataset. Speakers are never respawned (arming is a
-// physical gesture and would be lost). qbenchRun is gated: each report
-// tone must be confirmed heard by the top page before the sequence moves.
+// physical gesture and would be lost).
 function qbenchRunner() {
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font:12px ui-monospace,monospace;background:#0e1420;color:#9fb0c3;margin:8px} iframe.spk{width:49%;height:62px;border:1px solid #26314a} iframe.wrk{width:99%;height:46px;border:1px solid #26314a;margin-top:6px}</style></head><body>'
     + '<div id="st">runner: arm both speakers, then run</div>'
@@ -33,35 +25,24 @@ function qbenchRunner() {
     + '<iframe id="wk" class="wrk"></iframe>'
     + '<script>'
     + 'var st=document.getElementById("st");'
-    + 'var CH={start:5000,done:7500,complete:10000};'
-    + 'function speak(id,freq,dur){ var w=document.getElementById(id); if(w.contentWindow.beep) w.contentWindow.beep(freq,dur); }'
+    + 'function speak(id,dur){ var w=document.getElementById(id); if(w.contentWindow.beep) w.contentWindow.beep(dur); }'
     + 'function armed(){ try{ return document.getElementById("w1").contentWindow.armed && document.getElementById("w2").contentWindow.armed; }catch(e){ return false; } }'
     + 'function respawnWorker(name){ document.getElementById("wk").srcdoc="<!DOCTYPE html><html><body style=\'font:12px ui-monospace,monospace;background:#0e1420;color:#7ee787;margin:6px\'>worker respawned for: "+name+"<\/body></html>"; }'
     + 'function wait(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }'
-    + 'var pending={};'
-    + 'window.addEventListener("message",function(e){ var d=e.data||{}; if(d.t==="heard"&&pending[d.what]){ var f=pending[d.what]; delete pending[d.what]; f(true); } });'
-    + 'function report(id,what){ return new Promise(function(res){ pending[what]=res; speak(id,CH[what],0.45); setTimeout(function(){ if(pending[what]){ delete pending[what]; res(false); } },3500); }); }'
-    + 'async function gated(id,what){ for(var a=1;a<=3;a++){ if(await report(id,what)) return true; parent.postMessage({t:"retry",what:what,attempt:a},"*"); } return false; }'
     + 'window.qbenchRun=async function(indexUrl){'
     + ' if(!armed()){ parent.postMessage({t:"blocked",why:"speakers not armed"},"*"); return; }'
     + ' var r=await fetch(indexUrl); var arr=await r.json();'
     + ' var sets=arr.filter(function(it){ return it.type==="dir"&&it.name.indexOf("query_")===0; }).map(function(it){ return it.name; });'
     + ' parent.postMessage({t:"index",n:sets.length},"*");'
-    + ' for(var i=0;i<sets.length;i++){ var name=sets[i]; respawnWorker(name);'
-    + '  if(!await gated("w1","start")){ parent.postMessage({t:"blocked",why:"start report not heard for "+name},"*"); st.textContent="halted: start not heard for "+name; return; }'
-    + '  parent.postMessage({t:"start",name:name},"*"); st.textContent="dataset: "+name;'
-    + '  await wait(700);'
-    + '  if(!await gated("w2","done")){ parent.postMessage({t:"blocked",why:"done report not heard for "+name},"*"); st.textContent="halted: done not heard for "+name; return; }'
-    + '  parent.postMessage({t:"done",name:name},"*"); }'
-    + ' if(!await gated("w1","complete")){ parent.postMessage({t:"blocked",why:"complete report not heard"},"*"); st.textContent="halted: complete not heard"; return; }'
-    + ' parent.postMessage({t:"complete"},"*"); st.textContent="sequence complete"; };'
+    + ' for(var i=0;i<sets.length;i++){ var name=sets[i]; respawnWorker(name); speak("w1",0.4); parent.postMessage({t:"start",name:name},"*"); st.textContent="dataset: "+name;'
+    + '  await wait(700); speak("w2",0.4); parent.postMessage({t:"done",name:name},"*"); await wait(500); }'
+    + ' speak("w1",0.3); setTimeout(function(){ speak("w2",0.5); },150); parent.postMessage({t:"complete"},"*"); st.textContent="sequence complete"; };'
     + '<\/script></body></html>';
 }
 
 // The agent-facing API. mount() prepares the whole structure on the page
 // that includes this file; listen() opens the top-page mic (human tap on
-// the mic button) and confirms every classified tone back to the runner;
-// run() walks the index named by the qsrc meta, gated on those reports.
+// the mic button); run() walks the index named by the qsrc meta.
 var QBench = {
   runnerEl: null,
   indexUrl: null,
@@ -77,8 +58,8 @@ var QBench = {
     f.style.cssText = 'width:100%;height:230px;border:1px dashed #3a4a63;border-radius:8px;background:#0e1420';
     f.addEventListener('load', function () {
       var d = f.contentDocument;
-      d.getElementById('w1').srcdoc = qbenchSpeaker('START');
-      d.getElementById('w2').srcdoc = qbenchSpeaker('DONE');
+      d.getElementById('w1').srcdoc = qbenchSpeaker(550, 'START');
+      d.getElementById('w2').srcdoc = qbenchSpeaker(660, 'DONE');
       QBench.log('speakers loaded - tap both inside the runner frame to arm them');
     });
     f.srcdoc = qbenchRunner();
@@ -88,7 +69,7 @@ var QBench = {
     document.getElementById('qb-run').onclick = QBench.run;
     window.addEventListener('message', function (e) {
       var d = e.data || {};
-      if (d.t) QBench.log('[ctrl] ' + d.t + (d.why ? ' - ' + d.why : '') + (d.name ? ' ' + d.name : '') + (d.n ? ' (' + d.n + ' datasets)' : '') + (d.what ? ' ' + d.what : '') + (d.attempt ? ' attempt ' + d.attempt : ''));
+      if (d.t) QBench.log('[ctrl] ' + d.t + (d.why ? ' - ' + d.why : '') + (d.name ? ' ' + d.name : '') + (d.n ? ' (' + d.n + ' datasets)' : ''));
     });
   },
   log: function (s) {
@@ -110,28 +91,23 @@ var QBench = {
       document.getElementById('qb-mic').textContent = 'Mic live - listening';
       QBench.log('mic live on top page. Waiting for tones...');
       var buf = new Float32Array(AN.frequencyBinCount);
-      var channels = [
-        { f: 5000, what: 'start', label: '5000 - dataset STARTED' },
-        { f: 7500, what: 'done', label: '7500 - dataset DONE' },
-        { f: 10000, what: 'complete', label: '10000 - SEQUENCE COMPLETE' }
-      ];
-      var lastHit = {}, lastT = 0;
+      var targets = [{ f: 550, label: '550 - dataset STARTED' }, { f: 660, label: '660 - dataset DONE' }];
+      var lastHit = '', lastT = 0;
       (function tick() {
         AN.getFloatFrequencyData(buf);
-        var bin = AC.sampleRate / AN.fftSize;
-        var now = performance.now();
-        channels.forEach(function (ch) {
-          var i = Math.round(ch.f / bin), peak = -Infinity;
-          for (var k = i - 3; k <= i + 3; k++) peak = Math.max(peak, buf[k]);
-          var floor = (buf[i - 60] + buf[i + 60]) / 2;
-          var hit = peak - floor > 18;
-          if (hit && lastHit[ch.what] !== true && now - lastT > 900) {
-            lastHit[ch.what] = true; lastT = now;
-            QBench.log('heard: ' + ch.label);
-            if (QBench.runnerEl) QBench.runnerEl.contentWindow.postMessage({ t: 'heard', what: ch.what }, '*');
-          }
-          if (!hit) lastHit[ch.what] = false;
+        var bin = AC.sampleRate / AN.fftSize, hits = [];
+        targets.forEach(function (t) {
+          var i = Math.round(t.f / bin), peak = -Infinity;
+          for (var k = i - 2; k <= i + 2; k++) peak = Math.max(peak, buf[k]);
+          var floor = (buf[i - 40] + buf[i + 40]) / 2;
+          if (peak - floor > 18) hits.push(t.label);
         });
+        var now = performance.now(), key = hits.join('+');
+        if (key && key !== lastHit && now - lastT > 700) {
+          lastHit = key; lastT = now;
+          QBench.log('heard: ' + (key.indexOf('+') > -1 ? 'BOTH - SEQUENCE COMPLETE' : key));
+        }
+        if (!key) lastHit = '';
         requestAnimationFrame(tick);
       })();
     });
