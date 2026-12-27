@@ -1,0 +1,82 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>pipe test v3 - dwell descent + radius bulk</title>
+<link rel="stylesheet" href="https://pqagi.github.io/pq.ontograph/style.css"></head>
+<body style="margin:0;padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace">
+<div style="font-size:15.5px">pipe test v4 - radius parser fix (single-value corner duplicated)</div>
+<div style="font-size:13px;margin:4px 0">one frame. message = ABCDEFGHIJKLMNOPQRSTUVWX (24 bytes). A: border-style at 60 ms, then 30 ms. B: border-radius, 4 bytes per state, at 60 ms.</div>
+<button id="runall" style="padding:13px 18px;font-size:15px">Run all three</button>
+<div id="t-log" style="white-space:pre-wrap;font-size:13px;margin:6px 0">top: idle</div>
+<iframe id="f" src="pipe-test-child.v4.html" style="width:96%;height:300px;border:5px ridge #33507a;border-radius:0px;background:#08101c"></iframe>
+<script>
+'use strict';
+var STYLES = ['solid','dotted','dashed','double','groove','ridge'];
+var REST = [5, 5, 5, 5], SEP = [5, 5, 5, 0], MSG = 'ABCDEFGHIJKLMNOPQRSTUVWX';
+var f = document.getElementById('f');
+var tlog = document.getElementById('t-log');
+function log(s) { tlog.textContent += '\n' + s; }
+function byteDigits(v) { return [Math.floor(v / 216) % 6, Math.floor(v / 36) % 6, Math.floor(v / 6) % 6, v % 6]; }
+function sameDigits(a, b) { if (!a || !b) return false; return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]; }
+function setStyles(d) {
+  f.style.borderTopStyle = STYLES[d[0]]; f.style.borderRightStyle = STYLES[d[1]];
+  f.style.borderBottomStyle = STYLES[d[2]]; f.style.borderLeftStyle = STYLES[d[3]];
+}
+function setRadii(n) {
+  f.style.borderTopLeftRadius = n[0] + 'px ' + n[1] + 'px';
+  f.style.borderTopRightRadius = n[2] + 'px ' + n[3] + 'px';
+  f.style.borderBottomRightRadius = n[4] + 'px ' + n[5] + 'px';
+  f.style.borderBottomLeftRadius = n[6] + 'px ' + n[7] + 'px';
+}
+function styleSeq(msg) {
+  var raw = [msg.length].concat(msg.split('').map(function (ch) { return ch.charCodeAt(0); }));
+  var out = [], prev = null;
+  raw.forEach(function (v) { var d = byteDigits(v); if (sameDigits(d, prev)) out.push(SEP); out.push(d); prev = d; });
+  return out;
+}
+function sendStyle(dwell, done) {
+  var seq = styleSeq(MSG); var k = -1;
+  setStyles(REST);
+  var t = setInterval(function () {
+    k++;
+    if (k >= seq.length) { clearInterval(t); setStyles(REST); done(); return; }
+    setStyles(seq[k]);
+  }, dwell);
+  setTimeout(function () { /* arming hold: first interval tick is at dwell; rest already set */ }, 0);
+}
+function radiusSeq(msg) {
+  var bytes = msg.split('').map(function (ch) { return ch.charCodeAt(0); });
+  var states = [[Math.floor(msg.length / 16), msg.length % 16, 0, 0, 0, 0, 0, 0]];
+  for (var i = 0; i < bytes.length; i += 4) {
+    var st = [];
+    for (var j = 0; j < 4; j++) { var b = bytes[i + j] || 0; st.push(Math.floor(b / 16), b % 16); }
+    states.push(st);
+  }
+  var out = [], prev = null;
+  states.forEach(function (st) {
+    if (prev && st.join(',') === prev.join(',')) out.push([99, 99, 99, 99, 99, 99, 99, 99]);
+    out.push(st); prev = st;
+  });
+  return out;
+}
+function sendRadius(dwell, done) {
+  var seq = radiusSeq(MSG); var k = -1;
+  setRadii([0, 0, 0, 0, 0, 0, 0, 0]);
+  var t = setInterval(function () {
+    k++;
+    if (k >= seq.length) { clearInterval(t); setRadii([0, 0, 0, 0, 0, 0, 0, 0]); done(); return; }
+    setRadii(seq[k]);
+  }, dwell);
+}
+document.getElementById('runall').onclick = function () {
+  tlog.textContent = 'top: A1 style at 60 ms';
+  setTimeout(function () {
+    sendStyle(60, function () {
+      log('top: A2 style at 30 ms');
+      setTimeout(function () {
+        sendStyle(30, function () {
+          log('top: B radius at 60 ms');
+          setTimeout(function () { sendRadius(60, function () { log('top: all done'); }); }, 400);
+        });
+      }, 400);
+    });
+  }, 400);
+};
+</script></body></html>
