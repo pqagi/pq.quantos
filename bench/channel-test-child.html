@@ -1,0 +1,51 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>channel test child</title>
+<link rel="stylesheet" href="https://pqagi.github.io/pq.ontograph/style.css"></head>
+<body style="margin:0;padding:8px;font-family:ui-monospace,Menlo,Consolas,monospace">
+<div style="font-size:13px">child · reads frameElement</div>
+<div id="c-status" style="font-size:13px;margin-top:4px">waiting</div>
+<div id="c-decoded" style="font-size:15px;margin-top:4px;color:#ffd166"></div>
+<div id="c-radius" style="font-size:12.5px;margin-top:4px"></div>
+<div id="c-counts" style="font-size:12.5px;margin-top:4px"></div>
+<div id="c-trans" style="font-size:12.5px;margin-top:4px"></div>
+<script>
+'use strict';
+var STYLES = ['solid','dotted','dashed','double','groove','ridge'];
+var statusEl = document.getElementById('c-status');
+var fe = window.frameElement;
+if (!fe) { statusEl.textContent = 'frameElement is NULL - cross-origin or top page'; }
+else {
+  statusEl.textContent = 'frameElement OK - reading computed styles';
+  var cs = getComputedStyle(fe);
+  var lastTuple = '', bytes = [], expect = -1, done = false;
+  var sizeSeen = {}, sizeCount = 0, styleSeen = {}, styleCount = 0, lastSize = '', lastStyleTuple = '';
+  window.__counts = function () { return { size: sizeCount, style: styleCount }; };
+  fe.addEventListener('transitionend', function (e) {
+    document.getElementById('c-trans').textContent = 'transitionend seen: ' + e.propertyName;
+    window.__trans = e.propertyName;
+  });
+  setInterval(function () {
+    var c = getComputedStyle(fe);
+    var tuple = [c.borderTopStyle, c.borderRightStyle, c.borderBottomStyle, c.borderLeftStyle].join('|');
+    if (tuple !== lastStyleTuple) { lastStyleTuple = tuple; if (!styleSeen[tuple]) { styleSeen[tuple] = 1; styleCount++; } }
+    var sz = window.innerWidth + 'x' + window.innerHeight;
+    if (sz !== lastSize) { lastSize = sz; if (!sizeSeen[sz]) { sizeSeen[sz] = 1; sizeCount++; } }
+    document.getElementById('c-counts').textContent = 'distinct states observed - size: ' + sizeCount + ' | style: ' + styleCount;
+    if (done || tuple === lastTuple) return;
+    lastTuple = tuple;
+    var digits = [c.borderTopStyle, c.borderRightStyle, c.borderBottomStyle, c.borderLeftStyle].map(function (s) { return STYLES.indexOf(s); });
+    if (digits.some(function (d) { return d < 0; })) return;
+    var v = digits[0] * 216 + digits[1] * 36 + digits[2] * 6 + digits[3];
+    if (v > 255) return;
+    if (expect < 0) { expect = v; statusEl.textContent = 'receiving - length ' + v; return; }
+    bytes.push(v);
+    document.getElementById('c-decoded').textContent = 'decoded: ' + bytes.map(function (b) { return String.fromCharCode(b); }).join('');
+    if (bytes.length >= expect) { done = true; statusEl.textContent = 'message complete - ' + bytes.length + ' bytes'; window.__decoded = bytes.map(function (b) { return String.fromCharCode(b); }).join(''); }
+  }, 25);
+  window.__readRadius = function () {
+    var c = getComputedStyle(fe);
+    var r = [c.borderTopLeftRadius, c.borderTopRightRadius, c.borderBottomRightRadius, c.borderBottomLeftRadius].join(' / ');
+    document.getElementById('c-radius').textContent = 'radius read: ' + r;
+    return r;
+  };
+}
+</script></body></html>
