@@ -1,0 +1,80 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>channel test - top</title>
+<link rel="stylesheet" href="https://pqagi.github.io/pq.ontograph/style.css"></head>
+<body style="margin:0;padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace">
+<div style="font-size:16px;margin-bottom:6px">channel test - border carriers vs size</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap">
+<button id="t-msg" style="padding:12px;font-size:14px">T1 send HELLO by border-style</button>
+<button id="t-radius" style="padding:12px;font-size:14px">T2 radius readback</button>
+<button id="t-race" style="padding:12px;font-size:14px">T3 race: 60 states each</button>
+<button id="t-trans" style="padding:12px;font-size:14px">T4 transition receipt</button>
+</div>
+<iframe id="f" src="channel-test-child.html" style="width:92%;height:190px;border:4px solid #33507a;border-radius:0px;margin-top:8px;background:#08101c"></iframe>
+<div id="log" style="white-space:pre-wrap;margin-top:8px;font-size:13.5px;line-height:1.6">top loaded</div>
+<script>
+'use strict';
+var STYLES = ['solid','dotted','dashed','double','groove','ridge'];
+var f = document.getElementById('f');
+var logEl = document.getElementById('log');
+function log(s) { logEl.textContent += '\n' + s; }
+function setStyles(d) {
+  f.style.borderTopStyle = STYLES[d[0]]; f.style.borderRightStyle = STYLES[d[1]];
+  f.style.borderBottomStyle = STYLES[d[2]]; f.style.borderLeftStyle = STYLES[d[3]];
+}
+function byteDigits(v) { return [Math.floor(v / 216) % 6, Math.floor(v / 36) % 6, Math.floor(v / 6) % 6, v % 6]; }
+document.getElementById('t-msg').onclick = function () {
+  f.src = f.src; log('T1 child reloaded - sending in 600 ms');
+  setTimeout(sendMsg, 600);
+};
+function sendMsg() {
+  var msg = 'HELLO'; var seq = [msg.length].concat(msg.split('').map(function (ch) { return ch.charCodeAt(0); }));
+  log('T1 sending length + ' + msg + ' - one state per byte, 150 ms dwell');
+  var i = 0;
+  var t = setInterval(function () {
+    if (i >= seq.length) { clearInterval(t); setStyles([5, 5, 5, 5]); log('T1 sent - child shows its decode'); return; }
+    setStyles(byteDigits(seq[i])); i++;
+  }, 150);
+};
+document.getElementById('t-radius').onclick = function () {
+  f.style.borderTopLeftRadius = '12px 8px'; f.style.borderTopRightRadius = '20px 4px';
+  f.style.borderBottomRightRadius = '6px 18px'; f.style.borderBottomLeftRadius = '30px 10px';
+  setTimeout(function () {
+    var r = f.contentWindow.__readRadius();
+    log('T2 radius read back: ' + r);
+    log('T2 set was: 12px 8px / 20px 4px / 6px 18px / 30px 10px - ' + (r.indexOf('12px 8px') === 0 ? 'MATCH' : 'compare above'));
+  }, 120);
+};
+document.getElementById('t-race').onclick = function () {
+  var N = 60, dwell = 30, i = 0;
+  log('T3 size first: ' + N + ' width states at ' + dwell + ' ms dwell');
+  var t0 = performance.now();
+  var t = setInterval(function () {
+    i++;
+    if (i > N) {
+      clearInterval(t);
+      var sizeMs = Math.round(performance.now() - t0);
+      var c1 = f.contentWindow.__counts();
+      i = 0; t0 = performance.now();
+      log('T3 style next: ' + N + ' border-style states');
+      var t2 = setInterval(function () {
+        i++;
+        if (i > N) {
+          clearInterval(t2);
+          var styleMs = Math.round(performance.now() - t0);
+          var c2 = f.contentWindow.__counts();
+          log('T3 RESULT - size: ' + sizeMs + ' ms, child observed ' + (c1.size) + ' distinct | style: ' + styleMs + ' ms, child observed ' + (c2.style - c1.style) + ' new distinct (of ' + N + ' written each)');
+          return;
+        }
+        setStyles(byteDigits((i * 37) % 256));
+      }, dwell);
+      return;
+    }
+    f.style.width = (300 + i) + 'px';
+  }, dwell);
+};
+document.getElementById('t-trans').onclick = function () {
+  f.style.transition = 'border-radius 300ms';
+  f.style.borderTopLeftRadius = '44px 44px';
+  log('T4 radius transition fired - child listens for transitionend on frameElement');
+  setTimeout(function () { log('T4 child saw: ' + (f.contentWindow.__trans || 'nothing')); }, 600);
+};
+</script></body></html>
