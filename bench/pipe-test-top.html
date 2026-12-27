@@ -1,0 +1,44 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>pipe test - one way, four frames</title>
+<link rel="stylesheet" href="https://pqagi.github.io/pq.ontograph/style.css"></head>
+<body style="margin:0;padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace">
+<div style="font-size:15.5px">pipe test - one way: manager writes border-style states to all 4 frames at once</div>
+<div style="font-size:13px;margin:4px 0">sending: frame 1 = HELLO · frame 2 = QOS · frame 3 = PIPE · frame 4 = TEST — one byte per state, 4 sides = 4 base-6 digits, 150 ms dwell, no sound</div>
+<button id="send" style="padding:13px 18px;font-size:15px">Send to all 4 frames</button>
+<div id="t-log" style="white-space:pre-wrap;font-size:13px;margin:6px 0">top: not sent yet</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+<iframe id="f1" src="pipe-test-child.html?kind=1" style="width:100%;height:210px;border:5px solid #33507a;background:#08101c"></iframe>
+<iframe id="f2" src="pipe-test-child.html?kind=2" style="width:100%;height:210px;border:5px solid #33507a;background:#08101c"></iframe>
+<iframe id="f3" src="pipe-test-child.html?kind=3" style="width:100%;height:210px;border:5px solid #33507a;background:#08101c"></iframe>
+<iframe id="f4" src="pipe-test-child.html?kind=4" style="width:100%;height:210px;border:5px solid #33507a;background:#08101c"></iframe>
+</div>
+<script>
+'use strict';
+var STYLES = ['solid','dotted','dashed','double','groove','ridge'];
+var MSGS = { f1: 'HELLO', f2: 'QOS', f3: 'PIPE', f4: 'TEST' };
+var REST = [5, 5, 5, 5];
+function byteDigits(v) { return [Math.floor(v / 216) % 6, Math.floor(v / 36) % 6, Math.floor(v / 6) % 6, v % 6]; }
+function setStyles(f, d) {
+  f.style.borderTopStyle = STYLES[d[0]]; f.style.borderRightStyle = STYLES[d[1]];
+  f.style.borderBottomStyle = STYLES[d[2]]; f.style.borderLeftStyle = STYLES[d[3]];
+}
+document.getElementById('send').onclick = function () {
+  var frames = ['f1', 'f2', 'f3', 'f4'].map(function (id) { return document.getElementById(id); });
+  var seqs = frames.map(function (f, i) {
+    var msg = MSGS['f' + (i + 1)];
+    return [msg.length].concat(msg.split('').map(function (ch) { return ch.charCodeAt(0); }));
+  });
+  var steps = Math.max.apply(null, seqs.map(function (s) { return s.length; }));
+  document.getElementById('t-log').textContent = 'top: sending ' + steps + ' states to all frames simultaneously';
+  var k = 0;
+  var t = setInterval(function () {
+    if (k >= steps) {
+      clearInterval(t);
+      frames.forEach(function (f) { setStyles(f, REST); });
+      document.getElementById('t-log').textContent += '\ntop: done - rest state on all frames';
+      return;
+    }
+    frames.forEach(function (f, i) { setStyles(f, k < seqs[i].length ? byteDigits(seqs[i][k]) : REST); });
+    k++;
+  }, 150);
+};
+</script></body></html>
