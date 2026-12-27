@@ -1,0 +1,36 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>pipe child</title>
+<link rel="stylesheet" href="https://pqagi.github.io/pq.ontograph/style.css"></head>
+<body style="margin:0;padding:6px;font-family:ui-monospace,Menlo,Consolas,monospace">
+<div id="c-head" style="font-size:13px;color:#9ad8ff">frame ?</div>
+<div id="c-log" style="white-space:pre-wrap;font-size:12.5px;line-height:1.55;margin-top:2px">waiting for states</div>
+<script>
+'use strict';
+var STYLES = ['solid','dotted','dashed','double','groove','ridge'];
+var kind = new URLSearchParams(location.search).get('kind') || '?';
+document.getElementById('c-head').textContent = 'frame ' + kind + ' - own log';
+var logEl = document.getElementById('c-log');
+function log(s) { if (logEl.textContent === 'waiting for states') logEl.textContent = s; else logEl.textContent += '\n' + s; }
+var fe = window.frameElement;
+if (!fe) { log('frameElement NULL - cannot read the channel'); }
+else {
+  var lastTuple = '', bytes = [], expect = -1, done = false, states = 0;
+  setInterval(function () {
+    if (done) return;
+    var c = getComputedStyle(fe);
+    var tuple = [c.borderTopStyle, c.borderRightStyle, c.borderBottomStyle, c.borderLeftStyle].join('|');
+    if (tuple === lastTuple) return;
+    lastTuple = tuple; states++;
+    var digits = [c.borderTopStyle, c.borderRightStyle, c.borderBottomStyle, c.borderLeftStyle].map(function (s) { return STYLES.indexOf(s); });
+    if (digits.some(function (d) { return d < 0; })) { log('state ' + states + ': non-alphabet style - skipped'); return; }
+    var v = digits[0] * 216 + digits[1] * 36 + digits[2] * 6 + digits[3];
+    if (v > 255) { log('state ' + states + ': control tuple (' + digits.join(',') + ')'); return; }
+    if (expect < 0) { expect = v; log('state ' + states + ': LENGTH = ' + v); return; }
+    bytes.push(v);
+    log('state ' + states + ': byte ' + v + ' = "' + String.fromCharCode(v) + '"');
+    if (bytes.length >= expect) {
+      done = true;
+      log('RECEIVED: ' + bytes.map(function (b) { return String.fromCharCode(b); }).join('') + '  [' + states + ' states]');
+    }
+  }, 25);
+}
+</script></body></html>
